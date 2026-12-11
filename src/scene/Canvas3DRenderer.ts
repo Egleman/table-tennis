@@ -94,9 +94,11 @@ export class Canvas3DRenderer {
   }
 
   private bindEvents(): void {
+    this.canvas.style.touchAction = 'none';
     this.canvas.addEventListener('pointerdown', this.onPointerDown);
     window.addEventListener('pointermove', this.onPointerMove);
     window.addEventListener('pointerup', this.onPointerUp);
+    window.addEventListener('pointercancel', this.onPointerUp);
     this.canvas.addEventListener('wheel', this.onWheel, { passive: false });
     this.canvas.addEventListener('contextmenu', this.onContextMenu);
   }
@@ -113,6 +115,7 @@ export class Canvas3DRenderer {
   }
 
   private onPointerDown = (e: PointerEvent) => {
+    if (!e.isPrimary) return;
     this.lastMouse = { x: e.clientX, y: e.clientY };
     if (
       e.button === 0 &&
@@ -1113,6 +1116,7 @@ export class Canvas3DRenderer {
     this.canvas.removeEventListener('pointerdown', this.onPointerDown);
     window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('pointerup', this.onPointerUp);
+    window.removeEventListener('pointercancel', this.onPointerUp);
     this.canvas.removeEventListener('wheel', this.onWheel);
     this.canvas.removeEventListener('contextmenu', this.onContextMenu);
     if (this.canvas.parentNode === this.container) {

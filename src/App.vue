@@ -100,6 +100,7 @@ const showSpinVectors = ref(true);
 const showNoSpinGhost = ref(true);
 const activeCamera = ref<CameraPreset>('receiver');
 const mouseMode = ref<ViewportMouseMode>('camera');
+const mobileTab = ref<'controls' | 'diagram' | 'info'>('controls');
 
 // Timeline & playback state
 const currentTime = ref(0);
@@ -554,7 +555,7 @@ function togglePlay() {
           @click="setMode('training')"
         >
           <GraduationCap :size="15" />
-          Тренировка (угадай подачу)
+          Тренировка<span class="hide-mobile"> (угадай подачу)</span>
         </button>
 
         <div class="divider-v"></div>
@@ -573,10 +574,38 @@ function togglePlay() {
 
     <!-- Main Workspace -->
     <main class="workspace">
-      <!-- Left Control Sidebar -->
+      <!-- Left Control Sidebar (bottom tabbed panel on mobile) -->
       <aside class="sidebar">
+        <!-- Mobile-only Sticky Tab Switcher -->
+        <div class="mobile-tab-bar" role="tablist">
+          <button
+            class="mobile-tab-btn"
+            :class="{ active: mobileTab === 'controls' }"
+            @click="mobileTab = 'controls'"
+          >
+            {{ isMakeSpinMode ? 'Подача' : 'Ракетка' }}
+          </button>
+          <button
+            class="mobile-tab-btn"
+            :class="{ active: mobileTab === 'diagram' }"
+            @click="mobileTab = 'diagram'"
+          >
+            Схема
+          </button>
+          <button
+            class="mobile-tab-btn"
+            :class="{ active: mobileTab === 'info' }"
+            @click="mobileTab = 'info'"
+          >
+            Разбор и накладка
+          </button>
+        </div>
+
         <!-- Outcome Banner -->
-        <section class="panel outcome-panel" :class="outcomeBadge.cls">
+        <section
+          class="panel outcome-panel"
+          :class="[outcomeBadge.cls, { 'mobile-hidden': mobileTab === 'diagram' }]"
+        >
           <div class="outcome-header">
             <component :is="outcomeBadge.ok ? CheckCircle2 : XCircle" :size="20" />
             <strong>{{ outcomeBadge.label }}</strong>
@@ -585,7 +614,7 @@ function togglePlay() {
         </section>
 
         <!-- Racket Sliders: Make the Spin vs Receive -->
-        <section v-if="isMakeSpinMode" class="panel">
+        <section v-if="isMakeSpinMode" class="panel" :class="{ 'mobile-hidden': mobileTab !== 'controls' }">
           <div class="panel-head">
             <h3>Ваша подача (угол и мах)</h3>
             <div class="head-btns">
@@ -653,7 +682,7 @@ function togglePlay() {
           </div>
         </section>
 
-        <section v-else class="panel">
+        <section v-else class="panel" :class="{ 'mobile-hidden': mobileTab !== 'controls' }">
           <div class="panel-head">
             <h3>Положение и движение ракетки</h3>
             <div class="head-btns">
@@ -776,7 +805,7 @@ function togglePlay() {
         </section>
 
         <!-- 2D Contact Schematic -->
-        <section class="panel">
+        <section class="panel" :class="{ 'mobile-hidden': mobileTab !== 'diagram' }">
           <div class="panel-head">
             <h3>Схема контакта с мячом</h3>
             <span class="muted-tag">{{ currentSpinRps }} об/с</span>
@@ -805,7 +834,7 @@ function togglePlay() {
         </section>
 
         <!-- Rubber Selector -->
-        <section class="panel">
+        <section class="panel" :class="{ 'mobile-hidden': mobileTab !== 'info' }">
           <div class="panel-head">
             <h3>Ваша накладка</h3>
           </div>
@@ -824,7 +853,7 @@ function togglePlay() {
         </section>
 
         <!-- Serve Info / Breakdown -->
-        <section v-if="isMakeSpinMode" class="panel serve-info">
+        <section v-if="isMakeSpinMode" class="panel serve-info" :class="{ 'mobile-hidden': mobileTab !== 'info' }">
           <div class="panel-head">
             <h3>{{ currentMakeSpinPreset.name }}</h3>
           </div>
@@ -833,7 +862,7 @@ function togglePlay() {
             <strong>Движение ракетки:</strong> {{ currentMakeSpinPreset.brushHint }}
           </p>
         </section>
-        <section v-else class="panel serve-info">
+        <section v-else class="panel serve-info" :class="{ 'mobile-hidden': mobileTab !== 'info' }">
           <div class="panel-head">
             <h3>
               {{ trainingMode && !revealServeInfo ? 'Скрытая подача (Тренировка)' : currentServe.name }}
@@ -924,6 +953,12 @@ function togglePlay() {
           <div class="overlay-bottom-left">
             <span class="phase-pill">{{ currentPhaseLabel }}</span>
             <span class="time-pill">{{ currentTime.toFixed(2) }} с / {{ simResult.totalTime.toFixed(2) }} с</span>
+          </div>
+
+          <!-- Mobile-only compact live outcome pill -->
+          <div class="overlay-bottom-right" :class="outcomeBadge.cls">
+            <component :is="outcomeBadge.ok ? CheckCircle2 : XCircle" :size="14" />
+            <span>{{ outcomeBadge.label }}</span>
           </div>
         </div>
 
@@ -1029,6 +1064,7 @@ function togglePlay() {
   display: flex;
   flex-direction: column;
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
   background: var(--bg-main);
 }
@@ -1419,6 +1455,7 @@ function togglePlay() {
 .viewport-canvas {
   width: 100%;
   height: 100%;
+  touch-action: none;
 }
 
 /* Floating Overlays */
@@ -1744,19 +1781,348 @@ function togglePlay() {
   font-weight: 600;
 }
 
-@media (max-width: 960px) {
-  .workspace {
-    grid-template-columns: 1fr;
-    grid-template-rows: 52vh auto;
-    overflow-y: auto;
+.mobile-tab-bar {
+  display: none;
+}
+
+.overlay-bottom-right {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  .top-bar {
+    padding: 8px 10px;
+    gap: 8px;
   }
+
+  .brand {
+    gap: 7px;
+  }
+
+  .brand-title {
+    font-size: 14px;
+    margin-right: 0;
+  }
+
+  .brand-sub,
+  .divider-v,
+  .hide-mobile {
+    display: none;
+  }
+
+  .top-actions {
+    width: 100%;
+    gap: 6px;
+  }
+
+  .pill-btn {
+    flex: 1 1 0;
+    justify-content: center;
+    padding: 6px 6px;
+    font-size: 11.5px;
+    gap: 4px;
+    white-space: nowrap;
+  }
+
+  .toggle-chip {
+    font-size: 11.5px;
+    padding: 2px 4px;
+  }
+
+  .workspace {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+
   .stage-column {
     order: -1;
+    flex: 0 0 auto;
+    border-bottom: 1px solid var(--border);
   }
+
+  .viewport-wrapper {
+    flex: 0 0 auto;
+    height: 36dvh;
+    min-height: 200px;
+    max-height: 340px;
+  }
+
+  .overlay-top-left {
+    top: 8px;
+    left: 8px;
+    right: 8px;
+  }
+
+  .cam-row {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 6px;
+    pointer-events: auto;
+  }
+
+  .cam-row::-webkit-scrollbar {
+    display: none;
+  }
+
+  .cam-bar {
+    flex-shrink: 0;
+    padding: 3px 4px;
+    gap: 2px;
+  }
+
+  .cam-bar button {
+    font-size: 11px;
+    padding: 4px 7px;
+    white-space: nowrap;
+  }
+
+  .mode-label {
+    display: none;
+  }
+
+  .viewport-hint,
+  .overlay-top-right {
+    display: none;
+  }
+
+  .overlay-bottom-left {
+    bottom: 8px;
+    left: 8px;
+    gap: 5px;
+  }
+
+  .phase-pill,
+  .time-pill {
+    padding: 3px 8px;
+    font-size: 10.5px;
+  }
+
+  .overlay-bottom-right {
+    position: absolute;
+    bottom: 8px;
+    right: 8px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 9px;
+    border-radius: 99px;
+    font-size: 11px;
+    font-weight: 600;
+    pointer-events: none;
+    backdrop-filter: blur(8px);
+    border: 1px solid var(--border);
+  }
+
+  .overlay-bottom-right.badge-in {
+    background: rgba(22, 163, 74, 0.85);
+    border-color: rgba(74, 222, 128, 0.7);
+    color: #f0fdf4;
+  }
+
+  .overlay-bottom-right.badge-out {
+    background: rgba(220, 38, 38, 0.85);
+    border-color: rgba(248, 113, 113, 0.7);
+    color: #fef2f2;
+  }
+
+  /* Compact 2-row Timeline */
+  .timeline-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    padding: 7px 10px 8px;
+  }
+
+  .scrubber-wrap {
+    order: -1;
+    padding-bottom: 14px;
+  }
+
+  .markers-track {
+    height: 14px;
+  }
+
+  .marker-chip {
+    font-size: 9.5px;
+  }
+
+  .timeline-controls {
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .play-btn {
+    width: 34px;
+    height: 34px;
+    flex-shrink: 0;
+  }
+
+  .icon-btn {
+    width: 32px;
+    height: 32px;
+    flex-shrink: 0;
+  }
+
+  .speed-group {
+    flex: 1;
+    display: flex;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .speed-group::-webkit-scrollbar {
+    display: none;
+  }
+
+  .speed-btn {
+    flex: 1 0 auto;
+    padding: 5px 7px;
+    font-size: 11px;
+  }
+
+  /* Compact horizontal swipeable serves strip */
+  .serves-strip {
+    padding: 7px 10px 8px;
+  }
+
+  .serves-head {
+    margin-bottom: 6px;
+  }
+
+  .serves-title {
+    font-size: 11px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .random-btn {
+    padding: 4px 8px;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+
+  .serves-list {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 6px;
+    padding-bottom: 2px;
+  }
+
+  .serves-list::-webkit-scrollbar {
+    display: none;
+  }
+
+  .serve-pill {
+    flex: 0 0 auto;
+    padding: 6px 11px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+
+  /* Bottom scrollable tabbed sidebar */
   .sidebar {
+    flex: 1;
+    min-height: 0;
     border-right: none;
-    border-top: 1px solid var(--border);
-    overflow-y: visible;
+    border-top: none;
+    padding: 8px 10px calc(14px + env(safe-area-inset-bottom, 0px));
+    gap: 8px;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .mobile-tab-bar {
+    position: sticky;
+    top: -8px;
+    z-index: 10;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
+    padding: 4px;
+    margin: -2px 0 2px;
+    background: rgba(15, 22, 36, 0.96);
+    backdrop-filter: blur(8px);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+
+  .mobile-tab-btn {
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 12px;
+    font-weight: 500;
+    padding: 7px 6px;
+    border-radius: 7px;
+    white-space: nowrap;
+    transition: all 0.14s;
+  }
+
+  .mobile-tab-btn.active {
+    background: rgba(56, 189, 248, 0.2);
+    color: #e0f2fe;
+    font-weight: 600;
+  }
+
+  .mobile-hidden {
+    display: none !important;
+  }
+
+  .outcome-panel {
+    min-height: auto;
+    padding: 9px 11px;
+  }
+
+  .outcome-header {
+    font-size: 13px;
+  }
+
+  .outcome-text {
+    font-size: 12px;
+  }
+
+  .panel {
+    padding: 10px 11px;
+  }
+
+  .stroke-btn {
+    font-size: 11px;
+    padding: 7px 4px;
+  }
+
+  .rubber-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 520px) {
+  .time-pill {
+    display: none;
+  }
+
+  .marker-label {
+    display: none;
+  }
+
+  .marker-dot {
+    width: 8px;
+    height: 8px;
+  }
+
+  .serves-title {
+    display: none;
+  }
+
+  .serves-head {
+    justify-content: flex-end;
   }
 }
 </style>

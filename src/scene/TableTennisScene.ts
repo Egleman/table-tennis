@@ -226,9 +226,11 @@ export class TableTennisScene {
 
   private bindRacketDragEvents(): void {
     const dom = this.renderer.domElement;
+    dom.style.touchAction = 'none';
     dom.addEventListener('pointerdown', this.onPointerDown, true);
     window.addEventListener('pointermove', this.onPointerMove);
     window.addEventListener('pointerup', this.onPointerUp);
+    window.addEventListener('pointercancel', this.onPointerUp);
   }
 
   private hitTestReceiverRacket(clientX: number, clientY: number): boolean {
@@ -245,7 +247,7 @@ export class TableTennisScene {
   }
 
   private onPointerDown = (e: PointerEvent): void => {
-    if (e.button !== 0 || !this.onRacketDrag) return;
+    if (!e.isPrimary || e.button !== 0 || !this.onRacketDrag) return;
     const shouldDragRacket =
       this.visualOptions.mouseMode === 'racket' ||
       (e.shiftKey && this.hitTestReceiverRacket(e.clientX, e.clientY));
@@ -1249,6 +1251,7 @@ export class TableTennisScene {
     this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown, true);
     window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('pointerup', this.onPointerUp);
+    window.removeEventListener('pointercancel', this.onPointerUp);
     this.controls.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {
