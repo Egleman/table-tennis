@@ -601,10 +601,10 @@ function togglePlay() {
           </button>
         </div>
 
-        <!-- Outcome Banner -->
+        <!-- Outcome Banner (hidden on mobile controls/diagram tabs since 3D viewport shows compact status pill) -->
         <section
           class="panel outcome-panel"
-          :class="[outcomeBadge.cls, { 'mobile-hidden': mobileTab === 'diagram' }]"
+          :class="[outcomeBadge.cls, { 'mobile-hidden': mobileTab !== 'info' }]"
         >
           <div class="outcome-header">
             <component :is="outcomeBadge.ok ? CheckCircle2 : XCircle" :size="20" />
@@ -1043,6 +1043,14 @@ function togglePlay() {
             </button>
           </div>
           <div v-else class="serves-list">
+            <button
+              class="serve-pill mobile-random-pill"
+              @click="pickRandomServe"
+              title="Случайная подача"
+            >
+              <Shuffle :size="13" />
+              Случайная
+            </button>
             <button
               v-for="serve in SERVE_PRESETS"
               :key="serve.id"
@@ -1781,30 +1789,22 @@ function togglePlay() {
   font-weight: 600;
 }
 
-.mobile-tab-bar {
-  display: none;
-}
-
-.overlay-bottom-right {
+.mobile-tab-bar,
+.overlay-bottom-right,
+.mobile-random-pill {
   display: none;
 }
 
 @media (max-width: 900px) {
   .top-bar {
-    padding: 8px 10px;
-    gap: 8px;
+    padding: 5px 8px;
+    gap: 5px;
   }
 
   .brand {
-    gap: 7px;
+    display: none;
   }
 
-  .brand-title {
-    font-size: 14px;
-    margin-right: 0;
-  }
-
-  .brand-sub,
   .divider-v,
   .hide-mobile {
     display: none;
@@ -1812,21 +1812,30 @@ function togglePlay() {
 
   .top-actions {
     width: 100%;
-    gap: 6px;
+    gap: 4px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .top-actions::-webkit-scrollbar {
+    display: none;
   }
 
   .pill-btn {
-    flex: 1 1 0;
+    flex: 1 0 auto;
     justify-content: center;
-    padding: 6px 6px;
+    padding: 5px 8px;
     font-size: 11.5px;
     gap: 4px;
     white-space: nowrap;
   }
 
   .toggle-chip {
-    font-size: 11.5px;
+    flex: 0 0 auto;
+    font-size: 11px;
     padding: 2px 4px;
+    white-space: nowrap;
   }
 
   .workspace {
@@ -1845,15 +1854,15 @@ function togglePlay() {
 
   .viewport-wrapper {
     flex: 0 0 auto;
-    height: 36dvh;
-    min-height: 200px;
-    max-height: 340px;
+    height: 30dvh;
+    min-height: 180px;
+    max-height: 290px;
   }
 
   .overlay-top-left {
-    top: 8px;
-    left: 8px;
-    right: 8px;
+    top: 6px;
+    left: 6px;
+    right: 6px;
   }
 
   .cam-row {
@@ -1861,7 +1870,7 @@ function togglePlay() {
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
-    gap: 6px;
+    gap: 5px;
     pointer-events: auto;
   }
 
@@ -1871,13 +1880,13 @@ function togglePlay() {
 
   .cam-bar {
     flex-shrink: 0;
-    padding: 3px 4px;
+    padding: 2px 3px;
     gap: 2px;
   }
 
   .cam-bar button {
-    font-size: 11px;
-    padding: 4px 7px;
+    font-size: 10.5px;
+    padding: 3px 6px;
     white-space: nowrap;
   }
 
@@ -1891,27 +1900,27 @@ function togglePlay() {
   }
 
   .overlay-bottom-left {
-    bottom: 8px;
-    left: 8px;
+    bottom: 6px;
+    left: 6px;
     gap: 5px;
   }
 
   .phase-pill,
   .time-pill {
-    padding: 3px 8px;
-    font-size: 10.5px;
+    padding: 2px 7px;
+    font-size: 10px;
   }
 
   .overlay-bottom-right {
     position: absolute;
-    bottom: 8px;
-    right: 8px;
+    bottom: 6px;
+    right: 6px;
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    padding: 4px 9px;
+    gap: 4px;
+    padding: 3px 8px;
     border-radius: 99px;
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: 600;
     pointer-events: none;
     backdrop-filter: blur(8px);
@@ -1934,37 +1943,41 @@ function togglePlay() {
   .timeline-bar {
     flex-direction: column;
     align-items: stretch;
-    gap: 6px;
-    padding: 7px 10px 8px;
+    gap: 4px;
+    padding: 5px 8px 6px;
   }
 
   .scrubber-wrap {
     order: -1;
-    padding-bottom: 14px;
+    padding-bottom: 10px;
+  }
+
+  .timeline-scrubber {
+    min-height: 22px !important;
   }
 
   .markers-track {
-    height: 14px;
+    height: 10px;
   }
 
   .marker-chip {
-    font-size: 9.5px;
+    font-size: 9px;
   }
 
   .timeline-controls {
     justify-content: space-between;
-    gap: 6px;
+    gap: 5px;
   }
 
   .play-btn {
-    width: 34px;
-    height: 34px;
+    width: 30px;
+    height: 30px;
     flex-shrink: 0;
   }
 
   .icon-btn {
-    width: 32px;
-    height: 32px;
+    width: 28px;
+    height: 28px;
     flex-shrink: 0;
   }
 
@@ -1981,30 +1994,26 @@ function togglePlay() {
 
   .speed-btn {
     flex: 1 0 auto;
-    padding: 5px 7px;
-    font-size: 11px;
+    padding: 4px 6px;
+    font-size: 10.5px;
   }
 
-  /* Compact horizontal swipeable serves strip */
+  /* Compact 1-row horizontal swipeable serves strip */
   .serves-strip {
-    padding: 7px 10px 8px;
+    padding: 5px 8px 6px;
   }
 
   .serves-head {
-    margin-bottom: 6px;
+    display: none;
   }
 
-  .serves-title {
-    font-size: 11px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .random-btn {
-    padding: 4px 8px;
-    font-size: 11px;
-    white-space: nowrap;
+  .mobile-random-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border-color: rgba(56, 189, 248, 0.4);
+    background: rgba(56, 189, 248, 0.12);
+    color: #bae6fd;
   }
 
   .serves-list {
@@ -2012,8 +2021,7 @@ function togglePlay() {
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
-    gap: 6px;
-    padding-bottom: 2px;
+    gap: 5px;
   }
 
   .serves-list::-webkit-scrollbar {
@@ -2022,46 +2030,46 @@ function togglePlay() {
 
   .serve-pill {
     flex: 0 0 auto;
-    padding: 6px 11px;
-    font-size: 12px;
+    padding: 5px 10px;
+    font-size: 11.5px;
     white-space: nowrap;
   }
 
-  /* Bottom scrollable tabbed sidebar */
+  /* Bottom scrollable tabbed sidebar — now gets ~45-50% of screen height */
   .sidebar {
     flex: 1;
     min-height: 0;
     border-right: none;
     border-top: none;
-    padding: 8px 10px calc(14px + env(safe-area-inset-bottom, 0px));
-    gap: 8px;
+    padding: 6px 8px calc(16px + env(safe-area-inset-bottom, 0px));
+    gap: 6px;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
   }
 
   .mobile-tab-bar {
     position: sticky;
-    top: -8px;
+    top: -6px;
     z-index: 10;
     display: grid;
     grid-template-columns: repeat(3, 1fr);
     gap: 4px;
-    padding: 4px;
+    padding: 3px;
     margin: -2px 0 2px;
     background: rgba(15, 22, 36, 0.96);
     backdrop-filter: blur(8px);
     border: 1px solid var(--border);
-    border-radius: 10px;
+    border-radius: 9px;
   }
 
   .mobile-tab-btn {
     border: none;
     background: transparent;
     color: var(--text-muted);
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 500;
-    padding: 7px 6px;
-    border-radius: 7px;
+    padding: 6px 4px;
+    border-radius: 6px;
     white-space: nowrap;
     transition: all 0.14s;
   }
@@ -2090,12 +2098,24 @@ function togglePlay() {
   }
 
   .panel {
-    padding: 10px 11px;
+    padding: 9px 10px;
+  }
+
+  .panel-head {
+    margin-bottom: 7px;
+  }
+
+  .slider-group {
+    margin-bottom: 8px;
+  }
+
+  .stroke-presets {
+    margin-bottom: 8px;
   }
 
   .stroke-btn {
     font-size: 11px;
-    padding: 7px 4px;
+    padding: 6px 4px;
   }
 
   .rubber-grid {
@@ -2113,16 +2133,8 @@ function togglePlay() {
   }
 
   .marker-dot {
-    width: 8px;
-    height: 8px;
-  }
-
-  .serves-title {
-    display: none;
-  }
-
-  .serves-head {
-    justify-content: flex-end;
+    width: 7px;
+    height: 7px;
   }
 }
 </style>
