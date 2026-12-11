@@ -1,0 +1,1 @@
+{"root":["./src/main.ts","./src/vite-env.d.ts","./src/physics/makeSpin.ts","./src/physics/serves.ts","./src/physics/simulation.ts","./src/physics/types.ts","./src/scene/Canvas3DRenderer.ts","./src/scene/TableTennisScene.ts","./src/scene/opponentPose.ts","./src/App.vue","./src/components/ContactDiagram.vue"],"version":"5.7.3"}
