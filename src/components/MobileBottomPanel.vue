@@ -454,6 +454,7 @@ function onScrub(e: Event) {
         </div>
         <ContactDiagram
           v-if="isMakeSpinMode"
+          :lang="lang"
           v-model:pitch-deg="makeSpin.pitchDeg"
           v-model:yaw-deg="makeSpin.yawDeg"
           :forward-speed="makeSpinForwardForDiagram"
@@ -462,6 +463,7 @@ function onScrub(e: Event) {
         />
         <ContactDiagram
           v-else
+          :lang="lang"
           v-model:pitch-deg="receiver.pitchDeg"
           v-model:yaw-deg="receiver.yawDeg"
           :forward-speed="receiver.forwardSpeed"

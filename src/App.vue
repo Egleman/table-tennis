@@ -405,14 +405,15 @@ const outcomeBadge = computed(() => {
 
 // Timeline markers as percentage (0..100) with anti-overlap spacing
 const timelineMarkers = computed(() => {
+  const isEn = lang.value === 'en';
   const total = simResult.value.totalTime || 1;
   const ev = simResult.value.events;
   const raw: { label: string; pct: number; time: number; color: string }[] = [
-    { label: 'Подброс', pct: 0, time: 0, color: '#94a3b8' },
+    { label: isEn ? 'Toss' : 'Подброс', pct: 0, time: 0, color: '#94a3b8' },
   ];
   if (ev.serveHitTime > 0) {
     raw.push({
-      label: 'Подача',
+      label: isEn ? 'Serve' : 'Подача',
       pct: (ev.serveHitTime / total) * 100,
       time: ev.serveHitTime,
       color: '#ef4444',
@@ -420,7 +421,7 @@ const timelineMarkers = computed(() => {
   }
   if (ev.serverBounceTime !== null) {
     raw.push({
-      label: 'Отскок 1',
+      label: isEn ? 'Bounce 1' : 'Отскок 1',
       pct: (ev.serverBounceTime / total) * 100,
       time: ev.serverBounceTime,
       color: '#34d399',
@@ -428,7 +429,7 @@ const timelineMarkers = computed(() => {
   }
   if (ev.receiverBounceTime !== null) {
     raw.push({
-      label: 'Отскок 2',
+      label: isEn ? 'Bounce 2' : 'Отскок 2',
       pct: (ev.receiverBounceTime / total) * 100,
       time: ev.receiverBounceTime,
       color: '#22d3ee',
@@ -436,7 +437,7 @@ const timelineMarkers = computed(() => {
   }
   if (ev.contactTime !== null && !isMakeSpinMode.value) {
     raw.push({
-      label: 'Ваш приём',
+      label: isEn ? 'Return' : 'Ваш приём',
       pct: (ev.contactTime / total) * 100,
       time: ev.contactTime,
       color: '#f59e0b',
@@ -444,14 +445,14 @@ const timelineMarkers = computed(() => {
   }
   if (ev.returnBounceTime !== null) {
     raw.push({
-      label: 'Попадание',
+      label: isEn ? 'Landed' : 'Попадание',
       pct: (ev.returnBounceTime / total) * 100,
       time: ev.returnBounceTime,
       color: '#22c55e',
     });
   } else if (ev.netHitTime !== null) {
     raw.push({
-      label: 'Сетка',
+      label: isEn ? 'Net' : 'Сетка',
       pct: (ev.netHitTime / total) * 100,
       time: ev.netHitTime,
       color: '#ef4444',
@@ -549,6 +550,14 @@ onMounted(() => {
     } else {
       sceneEngine = new Canvas3DRenderer(viewportRef.value, handleRacketDrag);
     }
+    sceneEngine.setVisualOptions({
+      showFan: showFan.value,
+      showSpinVectors: showSpinVectors.value,
+      showNoSpinGhost: showNoSpinGhost.value,
+      hideReturnPreview: quizHideReturn.value,
+      lang: lang.value,
+      mouseMode: mouseMode.value,
+    });
     syncSceneSimulation();
     currentTime.value = 0;
     sceneEngine.setTime(0);
@@ -578,12 +587,13 @@ watch([simResult, fanTrajectories], () => {
   syncSceneSimulation();
 });
 
-watch([showFan, showSpinVectors, showNoSpinGhost, mouseMode, quizHideReturn], () => {
+watch([showFan, showSpinVectors, showNoSpinGhost, mouseMode, quizHideReturn, lang], () => {
   sceneEngine?.setVisualOptions({
     showFan: showFan.value,
     showSpinVectors: showSpinVectors.value,
     showNoSpinGhost: showNoSpinGhost.value,
     hideReturnPreview: quizHideReturn.value,
+    lang: lang.value,
     mouseMode: mouseMode.value,
   });
   syncSceneSimulation();
@@ -1079,6 +1089,7 @@ function togglePlay() {
           </div>
           <ContactDiagram
             v-if="isMakeSpinMode"
+            :lang="lang"
             v-model:pitch-deg="makeSpin.pitchDeg"
             v-model:yaw-deg="makeSpin.yawDeg"
             :forward-speed="makeSpinForwardForDiagram"
@@ -1087,6 +1098,7 @@ function togglePlay() {
           />
           <ContactDiagram
             v-else
+            :lang="lang"
             v-model:pitch-deg="receiver.pitchDeg"
             v-model:yaw-deg="receiver.yawDeg"
             :forward-speed="receiver.forwardSpeed"

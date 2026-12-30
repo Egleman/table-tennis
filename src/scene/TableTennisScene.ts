@@ -36,6 +36,7 @@ export interface SceneVisualOptions {
   showRacketOutline: boolean;
   showNoSpinGhost: boolean;
   hideReturnPreview?: boolean;
+  lang?: 'ru' | 'en';
   mouseMode: ViewportMouseMode;
 }
 
@@ -296,6 +297,14 @@ export class TableTennisScene {
       );
     }
   };
+
+  private updateBadgeSprite(sprite: THREE.Sprite, text: string, accentHex: string): void {
+    const fresh = this.createBadgeSprite(text, accentHex);
+    const oldMat = sprite.material as THREE.SpriteMaterial;
+    oldMat.map?.dispose();
+    oldMat.dispose();
+    sprite.material = fresh.material;
+  }
 
   private createBadgeSprite(text: string, accentHex: string): THREE.Sprite {
     const canvas = document.createElement('canvas');
@@ -795,7 +804,20 @@ export class TableTennisScene {
   }
 
   public setVisualOptions(opts: Partial<SceneVisualOptions>): void {
+    const prevLang = this.visualOptions.lang ?? 'ru';
     this.visualOptions = { ...this.visualOptions, ...opts };
+    const nextLang = this.visualOptions.lang ?? 'ru';
+    if (nextLang !== prevLang) {
+      if (nextLang === 'en') {
+        this.updateBadgeSprite(this.receiverBadge, 'YOU · your racket', '#38bdf8');
+        this.updateBadgeSprite(this.serverArmRig.badgeOpponent, 'OPPONENT · serves', '#ef4444');
+        this.updateBadgeSprite(this.serverArmRig.badgeSelf, 'YOU · making spin', '#38bdf8');
+      } else {
+        this.updateBadgeSprite(this.receiverBadge, 'ВЫ · ваша ракетка', '#38bdf8');
+        this.updateBadgeSprite(this.serverArmRig.badgeOpponent, 'СОПЕРНИК · подаёт', '#ef4444');
+        this.updateBadgeSprite(this.serverArmRig.badgeSelf, 'ВЫ · делаете спин', '#38bdf8');
+      }
+    }
     this.fanGroup.visible = this.visualOptions.showFan;
     this.spinGroup.visible = this.visualOptions.showSpinVectors;
     this.racketNormalArrow.visible = this.visualOptions.showSpinVectors;

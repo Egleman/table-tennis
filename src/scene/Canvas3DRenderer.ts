@@ -420,7 +420,9 @@ export class Canvas3DRenderer {
         ctx,
         servingBadgeProj.x,
         servingBadgeProj.y - 26,
-        this.makeSpin ? 'ВЫ · делаете спин' : 'СОПЕРНИК · подаёт',
+        this.visualOptions.lang === 'en'
+          ? (this.makeSpin ? 'YOU · making spin' : 'OPPONENT · serves')
+          : (this.makeSpin ? 'ВЫ · делаете спин' : 'СОПЕРНИК · подаёт'),
         this.makeSpin ? '#38bdf8' : '#ef4444'
       );
     }
@@ -428,7 +430,9 @@ export class Canvas3DRenderer {
       const isRacketMode = this.visualOptions.mouseMode === 'racket';
       const label = isRacketMode
         ? 'ВЫ · тяните мышкой для поворота'
-        : 'ВЫ · ваша ракетка';
+        : this.visualOptions.lang === 'en'
+          ? 'YOU · your racket'
+          : 'ВЫ · ваша ракетка';
       this.drawBadge(
         ctx,
         receiverHit.x,

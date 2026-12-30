@@ -8,6 +8,7 @@ const props = defineProps<{
   forwardSpeed: number;
   verticalBrush: number;
   sim: SimulationResult;
+  lang?: 'ru' | 'en';
 }>();
 
 const emit = defineEmits<{
@@ -158,7 +159,7 @@ function onPointerUp() {
       <!-- Interactive Side View (Pitch) -->
       <div class="diagram-card" :class="{ active: draggingMode === 'pitch' }">
         <div class="diagram-header">
-          <span>Вид сбоку (наклон)</span>
+          <span>{{ lang === 'en' ? 'Side view (pitch)' : 'Вид сбоку (наклон)' }}</span>
           <strong>{{ pitchDeg > 0 ? `+${pitchDeg}°` : `${pitchDeg}°` }}</strong>
         </div>
         <svg
@@ -187,7 +188,7 @@ function onPointerUp() {
 
           <!-- Table surface hint -->
           <line x1="8" y1="108" x2="142" y2="108" stroke="#1e3a8a" stroke-width="2" stroke-dasharray="4 3" />
-          <text x="10" y="14" fill="#64748b" font-size="8.5">← к сопернику</text>
+          <text x="10" y="14" fill="#64748b" font-size="8.5">{{ lang === 'en' ? '← to opponent' : '← к сопернику' }}</text>
 
           <!-- Guide arc -->
           <path d="M 62 24 A 46 46 0 0 0 68 96" fill="none" stroke="rgba(250,204,21,0.16)" stroke-width="1.5" stroke-dasharray="3 3" />
@@ -284,7 +285,7 @@ function onPointerUp() {
       <!-- Interactive Top View (Yaw) -->
       <div class="diagram-card" :class="{ active: draggingMode === 'yaw' }">
         <div class="diagram-header">
-          <span>Вид сверху (поворот)</span>
+          <span>{{ lang === 'en' ? 'Top view (yaw)' : 'Вид сверху (поворот)' }}</span>
           <strong>{{ yawDeg > 0 ? `+${yawDeg}°` : `${yawDeg}°` }}</strong>
         </div>
         <svg
@@ -296,7 +297,7 @@ function onPointerUp() {
           @pointerup="onPointerUp"
           @pointercancel="onPointerUp"
         >
-          <text x="48" y="13" fill="#64748b" font-size="8.5">↑ к сопернику</text>
+          <text x="48" y="13" fill="#64748b" font-size="8.5">{{ lang === 'en' ? '↑ to opponent' : '↑ к сопернику' }}</text>
 
           <!-- Guide arc -->
           <path d="M 42 46 A 44 44 0 0 1 108 46" fill="none" stroke="rgba(250,204,21,0.16)" stroke-width="1.5" stroke-dasharray="3 3" />
@@ -390,7 +391,13 @@ function onPointerUp() {
         </svg>
       </div>
     </div>
-    <div class="drag-tip">Тяните жёлтую точку на схеме или саму голубую ракетку в 3D</div>
+    <div class="drag-tip">
+      {{
+        lang === 'en'
+          ? 'Drag the yellow dot on the schematic or the cyan racket in 3D'
+          : 'Тяните жёлтую точку на схеме или саму голубую ракетку в 3D'
+      }}
+    </div>
   </div>
 </template>
 
