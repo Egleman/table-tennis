@@ -238,9 +238,56 @@ function buildExplanation(
   config: ReceiverConfig,
   landingPos: Vec3 | null,
   spinDeflection: Vec3 | null,
-  velAfterY: number | null
+  velAfterY: number | null,
+  lang: 'ru' | 'en' = 'ru'
 ): string {
   const rubber = RUBBERS[config.rubber];
+  if (lang === 'en') {
+    const rubberNamesEn: Record<string, string> = {
+      inverted: 'Inverted',
+      short_pips: 'Short Pips',
+      long_pips: 'Long Pips',
+      antispin: 'Antispin',
+    };
+    const rName = rubberNamesEn[config.rubber] ?? rubber.shortName;
+    const spinNote =
+      spinDeflection && Math.abs(spinDeflection.y) > 0.45
+        ? spinDeflection.y < 0
+          ? 'Backspin pulled the ball down toward the net.'
+          : 'Topspin kicked the ball upward.'
+        : spinDeflection && Math.abs(spinDeflection.x) > 0.45
+          ? spinDeflection.x < 0
+            ? 'Sidespin deflected the ball to the left.'
+            : 'Sidespin deflected the ball to the right.'
+          : '';
+
+    switch (outcome) {
+      case 'in': {
+        if (velAfterY !== null && velAfterY > 2.8) {
+          return `Landed in, but popped up too high (easy smash for opponent). ${spinNote} Close your racket slightly more.`.trim();
+        }
+        const depth = landingPos
+          ? landingPos.z > -0.6
+            ? 'short near the net'
+            : landingPos.z > -1.05
+              ? 'mid-table'
+              : 'deep near the endline'
+          : 'on the table';
+        return `Great return! Ball landed ${depth} (${rName}). ${spinNote}`.trim();
+      }
+      case 'net':
+        return `Ball hit the net. ${spinNote} Open your racket more (increase Pitch) or add forward speed.`;
+      case 'long':
+        return `Ball flew long off the endline! ${spinNote} Close your racket (decrease Pitch) or reduce forward speed.`;
+      case 'wide_left':
+        return `Ball went wide left. ${spinNote} Turn your racket right (increase Yaw).`;
+      case 'wide_right':
+        return `Ball went wide right. ${spinNote} Turn your racket left (decrease Yaw).`;
+      case 'short':
+        return `Ball fell short on your side. Open the blade angle or add forward stroke speed.`;
+    }
+  }
+
   const spinNote =
     spinDeflection && Math.abs(spinDeflection.y) > 0.45
       ? spinDeflection.y < 0
@@ -335,7 +382,7 @@ function simulateNoSpinReference(startPos: Vec3, startVel: Vec3, maxDur = 1.6): 
 export function simulateServeAndReturn(
   serve: ServePreset,
   config: ReceiverConfig,
-  options?: { dt?: number; recordEvery?: number; skipToss?: boolean }
+  options?: { dt?: number; recordEvery?: number; skipToss?: boolean; lang?: 'ru' | 'en' }
 ): SimulationResult {
   const dt = options?.dt ?? 0.002;
   const recordEvery = options?.recordEvery ?? 2; // sample every 4 ms
@@ -566,7 +613,8 @@ export function simulateServeAndReturn(
     config,
     landingPos,
     contact?.spinDeflection ?? null,
-    contact?.velAfter.y ?? null
+    contact?.velAfter.y ?? null,
+    options?.lang ?? 'ru'
   );
 
   return {
@@ -588,7 +636,7 @@ export function simulateServeAndReturn(
 export function simulateMakeSpin(
   startPos: Vec3,
   config: MakeSpinConfig,
-  options?: { dt?: number; recordEvery?: number }
+  options?: { dt?: number; recordEvery?: number; lang?: 'ru' | 'en' }
 ): SimulationResult {
   const dt = options?.dt ?? 0.002;
   const recordEvery = options?.recordEvery ?? 2;
@@ -776,37 +824,70 @@ export function simulateMakeSpin(
     }
   }
 
-  // Human-readable Russian explanation of the spin created
+  // Human-readable explanation of the spin created (RU / EN)
+  const isEn = options?.lang === 'en';
   const totalRps = Math.round(len(contact.spinAfter) / (2 * Math.PI));
   const spinX = contact.spinAfter.x; // for -Z flight: +x is backspin, -x is topspin
   const spinY = contact.spinAfter.y;
   const spinParts: string[] = [];
-  if (spinX > 35) spinParts.push('нижнее');
-  else if (spinX < -35) spinParts.push('верхнее');
-  if (Math.abs(spinY) > 35) spinParts.push(spinY > 0 ? 'боковое правое' : 'боковое левое');
+  if (spinX > 35) spinParts.push(isEn ? 'backspin' : 'нижнее');
+  else if (spinX < -35) spinParts.push(isEn ? 'topspin' : 'верхнее');
+  if (Math.abs(spinY) > 35) {
+    spinParts.push(
+      isEn
+        ? spinY > 0
+          ? 'right sidespin'
+          : 'left sidespin'
+        : spinY > 0
+          ? 'боковое правое'
+          : 'боковое левое'
+    );
+  }
   const spinText =
     spinParts.length > 0
-      ? `Создано вращение: ${spinParts.join(' + ')} (${totalRps} об/с).`
-      : `Почти плоский мяч (${totalRps} об/с).`;
+      ? isEn
+        ? `Generated spin: ${spinParts.join(' + ')} (${totalRps} rps).`
+        : `Создано вращение: ${spinParts.join(' + ')} (${totalRps} об/с).`
+      : isEn
+        ? `Nearly flat ball (${totalRps} rps).`
+        : `Почти плоский мяч (${totalRps} об/с).`;
 
   const bounceNote =
     outcome === 'in' && events.serverBounceTime === null
-      ? ' (Обратите внимание: мяч перелетел сетку сразу, без первого отскока на вашей половине — для подачи опустите угол чуть ниже.)'
+      ? isEn
+        ? ' (Note: ball cleared the net directly without bouncing on your side first — lower the pitch slightly for a legal serve.)'
+        : ' (Обратите внимание: мяч перелетел сетку сразу, без первого отскока на вашей половине — для подачи опустите угол чуть ниже.)'
       : '';
 
   let explanation = '';
-  if (outcome === 'in') {
-    explanation = `Подача в стол! ${spinText}${bounceNote}`;
-  } else if (outcome === 'net') {
-    explanation = `Мяч попал в сетку. ${spinText} Чуть откройте ракетку или добавьте силу маха.`;
-  } else if (outcome === 'long') {
-    explanation = `Перелёт за стол! ${spinText} Закройте ракетку или уменьшите силу маха.`;
-  } else if (outcome === 'wide_left') {
-    explanation = `Мяч ушёл влево мимо стола. ${spinText} Поверните ракетку или мах чуть правее.`;
-  } else if (outcome === 'wide_right') {
-    explanation = `Мяч ушёл вправо мимо стола. ${spinText} Поверните ракетку или мах чуть левее.`;
+  if (isEn) {
+    if (outcome === 'in') {
+      explanation = `Serve in! ${spinText}${bounceNote}`;
+    } else if (outcome === 'net') {
+      explanation = `Ball hit the net. ${spinText} Open the blade slightly or add swing speed.`;
+    } else if (outcome === 'long') {
+      explanation = `Serve went long! ${spinText} Close the blade or reduce swing speed.`;
+    } else if (outcome === 'wide_left') {
+      explanation = `Ball went wide left. ${spinText} Aim the racket or swing slightly right.`;
+    } else if (outcome === 'wide_right') {
+      explanation = `Ball went wide right. ${spinText} Aim the racket or swing slightly left.`;
+    } else {
+      explanation = `Ball fell short of the net. ${spinText} Increase swing speed or open the angle.`;
+    }
   } else {
-    explanation = `Мяч не долетел до сетки. ${spinText} Увеличьте силу удара или откройте угол.`;
+    if (outcome === 'in') {
+      explanation = `Подача в стол! ${spinText}${bounceNote}`;
+    } else if (outcome === 'net') {
+      explanation = `Мяч попал в сетку. ${spinText} Чуть откройте ракетку или добавьте силу маха.`;
+    } else if (outcome === 'long') {
+      explanation = `Перелёт за стол! ${spinText} Закройте ракетку или уменьшите силу маха.`;
+    } else if (outcome === 'wide_left') {
+      explanation = `Мяч ушёл влево мимо стола. ${spinText} Поверните ракетку или мах чуть правее.`;
+    } else if (outcome === 'wide_right') {
+      explanation = `Мяч ушёл вправо мимо стола. ${spinText} Поверните ракетку или мах чуть левее.`;
+    } else {
+      explanation = `Мяч не долетел до сетки. ${spinText} Увеличьте силу удара или откройте угол.`;
+    }
   }
 
   return {

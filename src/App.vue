@@ -322,9 +322,9 @@ const currentMakeSpinPreset = computed<MakeSpinPreset>(
 
 const simResult = computed(() => {
   if (isMakeSpinMode.value) {
-    return simulateMakeSpin(currentMakeSpinPreset.value.startPos, makeSpin);
+    return simulateMakeSpin(currentMakeSpinPreset.value.startPos, makeSpin, { lang: lang.value });
   }
-  return simulateServeAndReturn(currentServe.value, receiver);
+  return simulateServeAndReturn(currentServe.value, receiver, { lang: lang.value });
 });
 
 const makeSpinForwardForDiagram = computed(() => {
