@@ -35,6 +35,7 @@ export interface SceneVisualOptions {
   showServerRacket: boolean;
   showRacketOutline: boolean;
   showNoSpinGhost: boolean;
+  hideReturnPreview?: boolean;
   mouseMode: ViewportMouseMode;
 }
 
@@ -891,7 +892,7 @@ export class TableTennisScene {
 
       const defl = sim.contact.spinDeflection;
       const deflLen = Math.hypot(defl.x, defl.y, defl.z);
-      if (deflLen > 0.12 && this.visualOptions.showSpinVectors) {
+      if (deflLen > 0.12 && this.visualOptions.showSpinVectors && !this.visualOptions.hideReturnPreview) {
         const deflDir = new THREE.Vector3(defl.x, defl.y, defl.z).normalize();
         this.spinDeflectionArrow.position.set(cPos.x, cPos.y, cPos.z);
         this.spinDeflectionArrow.setDirection(deflDir);
@@ -1046,7 +1047,7 @@ export class TableTennisScene {
       this.trajectoriesGroup.add(new THREE.Mesh(tubeGeo, tubeMat));
     }
 
-    if (returnPts.length >= 2) {
+    if (returnPts.length >= 2 && !this.visualOptions.hideReturnPreview) {
       const curve = new THREE.CatmullRomCurve3(returnPts);
       const returnColor = sim.outcome === 'in' ? '#f59e0b' : '#ef4444';
       const tubeGeo = new THREE.TubeGeometry(curve, Math.min(140, returnPts.length * 2), 0.0068, 8, false);
@@ -1166,9 +1167,9 @@ export class TableTennisScene {
       const s = sampleAtTime(sim, sim.events.receiverBounceTime);
       addRing(s.pos, '#34d399', 0.048);
     }
-    if (sim.landingPos && sim.outcome === 'in') {
+    if (!this.visualOptions.hideReturnPreview && sim.landingPos && sim.outcome === 'in') {
       addRing(sim.landingPos, '#f59e0b', 0.068);
-    } else if (sim.landingPos && sim.outcome !== 'net') {
+    } else if (!this.visualOptions.hideReturnPreview && sim.landingPos && sim.outcome !== 'net') {
       addRing(
         { x: sim.landingPos.x, y: 0.004, z: sim.landingPos.z },
         '#ef4444',

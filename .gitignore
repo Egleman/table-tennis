@@ -7,3 +7,10 @@ dist-ssr
 !.vscode/extensions.json
 .idea
 *.log
+
+# Environment secrets
+.env
+.env.*
+server/.env
+!.env.example
+!server/.env.example

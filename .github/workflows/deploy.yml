@@ -28,6 +28,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
       - name: Build
+        env:
+          SITE_URL: https://egleman.github.io/table-tennis
+          VITE_FEEDBACK_ENDPOINT: https://ttspin3d.ru/api/feedback
         run: npm run build
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3

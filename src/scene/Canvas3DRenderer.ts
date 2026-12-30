@@ -829,7 +829,9 @@ export class Canvas3DRenderer {
     }
 
     drawCurve(servePts, '#34d399', 2.8);
-    drawCurve(returnPts, sim.outcome === 'in' ? '#f59e0b' : '#ef4444', 3.6);
+    if (!this.visualOptions.hideReturnPreview) {
+      drawCurve(returnPts, sim.outcome === 'in' ? '#f59e0b' : '#ef4444', 3.6);
+    }
   }
 
   /**

@@ -14,8 +14,26 @@ import {
   CheckCircle2,
   XCircle,
   Disc,
+  Share2,
+  Heart,
+  Check,
+  MessageSquarePlus,
+  HelpCircle,
 } from 'lucide-vue-next';
 import ContactDiagram from './components/ContactDiagram.vue';
+import MobileBottomPanel from './components/MobileBottomPanel.vue';
+import SupportModal from './components/SupportModal.vue';
+import FeedbackModal from './components/FeedbackModal.vue';
+import OnboardingTour from './components/OnboardingTour.vue';
+import SeoGuidePanel from './components/SeoGuidePanel.vue';
+import {
+  EN_RUBBERS,
+  EN_SERVES,
+  UI_TEXT,
+  type Lang,
+  type SkillLevel,
+} from './i18n/translations';
+import { buildShareUrl, readStateFromUrl } from './composables/useUrlShare';
 import { MAKE_SPIN_PRESETS } from './physics/makeSpin';
 import { RUBBER_LIST, RUBBERS, SERVE_PRESETS } from './physics/serves';
 import {
@@ -73,12 +91,48 @@ function isWebGLHealthy(): boolean {
 }
 
 // --- State ---
+const lang = ref<Lang>('ru');
+const skillLevel = ref<SkillLevel>('expert');
+const supportModalOpen = ref(false);
+const supportModalShownOnce = ref(false);
+const feedbackModalOpen = ref(false);
+const helpTourOpen = ref(false);
+let supportAutoTimer: number | null = null;
+
+watch(supportModalOpen, (isOpen) => {
+  if (isOpen) {
+    supportModalShownOnce.value = true;
+    if (supportAutoTimer !== null) {
+      window.clearTimeout(supportAutoTimer);
+      supportAutoTimer = null;
+    }
+  }
+});
+const shareCopied = ref(false);
+const t = computed(() => UI_TEXT[lang.value]);
+
 const appMode = ref<AppMode>('receive');
 const selectedServeId = ref<string>(SERVE_PRESETS[0].id);
 const selectedMakeSpinId = ref<string>(MAKE_SPIN_PRESETS[0].id);
 const trainingMode = computed(() => appMode.value === 'training');
 const isMakeSpinMode = computed(() => appMode.value === 'make_spin');
 const revealServeInfo = ref(false);
+
+// Quiz ("Return Quiz") state
+const quizChecked = ref(false);
+const quizScore = ref(0);
+const quizTotal = ref(0);
+const quizStreak = ref(0);
+const quizBestStreak = ref(
+  (() => {
+    try {
+      return Number(localStorage.getItem('ttspin3d_best_streak') || '0') || 0;
+    } catch {
+      return 0;
+    }
+  })()
+);
+const quizHideReturn = computed(() => trainingMode.value && !quizChecked.value);
 
 const receiver = reactive<ReceiverConfig>({
   pitchDeg: 10,
@@ -94,13 +148,155 @@ const makeSpin = reactive<MakeSpinConfig>({
   armSide: 'right',
 });
 
+// Hydrate initial state from shared URL parameters (if present)
+const initialUrl = readStateFromUrl();
+if (initialUrl.lang) lang.value = initialUrl.lang;
+if (initialUrl.level) skillLevel.value = initialUrl.level;
+if (initialUrl.mode) appMode.value = initialUrl.mode;
+if (initialUrl.serve) {
+  if (appMode.value === 'make_spin') {
+    const found = MAKE_SPIN_PRESETS.find((p) => p.id === initialUrl.serve);
+    if (found) {
+      selectedMakeSpinId.value = found.id;
+      Object.assign(makeSpin, found.config);
+    }
+  } else if (SERVE_PRESETS.some((s) => s.id === initialUrl.serve)) {
+    selectedServeId.value = initialUrl.serve;
+  }
+}
+if (appMode.value === 'make_spin') {
+  if (initialUrl.pitch !== undefined) makeSpin.pitchDeg = initialUrl.pitch;
+  if (initialUrl.yaw !== undefined) makeSpin.yawDeg = initialUrl.yaw;
+  if (initialUrl.elev !== undefined) makeSpin.swingElevationDeg = initialUrl.elev;
+  if (initialUrl.azim !== undefined) makeSpin.swingAzimuthDeg = initialUrl.azim;
+  if (initialUrl.speed !== undefined) makeSpin.swingSpeed = initialUrl.speed;
+  if (initialUrl.rubber) makeSpin.rubber = initialUrl.rubber;
+  if (initialUrl.arm) makeSpin.armSide = initialUrl.arm;
+} else {
+  if (initialUrl.pitch !== undefined) receiver.pitchDeg = initialUrl.pitch;
+  if (initialUrl.yaw !== undefined) receiver.yawDeg = initialUrl.yaw;
+  if (initialUrl.speed !== undefined) receiver.forwardSpeed = initialUrl.speed;
+  if (initialUrl.brush !== undefined) receiver.verticalBrush = initialUrl.brush;
+  if (initialUrl.rubber) receiver.rubber = initialUrl.rubber;
+}
+
 // Visual options
 const showFan = ref(false);
 const showSpinVectors = ref(true);
 const showNoSpinGhost = ref(true);
 const activeCamera = ref<CameraPreset>('receiver');
 const mouseMode = ref<ViewportMouseMode>('camera');
-const mobileTab = ref<'controls' | 'diagram' | 'info'>('controls');
+
+function toggleLang() {
+  lang.value = lang.value === 'ru' ? 'en' : 'ru';
+  document.documentElement.lang = lang.value;
+}
+
+const currentShareUrl = computed(() =>
+  buildShareUrl({
+    lang: lang.value,
+    mode: appMode.value,
+    level: skillLevel.value,
+    serveId: selectedServeId.value,
+    makeSpinId: selectedMakeSpinId.value,
+    receiver,
+    makeSpin,
+  })
+);
+
+async function shareCurrentSetup() {
+  const url = currentShareUrl.value;
+  try {
+    await navigator.clipboard.writeText(url);
+  } catch {
+    window.history.replaceState(null, '', url);
+  }
+  shareCopied.value = true;
+  setTimeout(() => {
+    shareCopied.value = false;
+  }, 2200);
+}
+
+function getServeName(id: string, fallbackRu: string): string {
+  return lang.value === 'en' ? (EN_SERVES[id]?.name ?? fallbackRu) : fallbackRu;
+}
+
+function getRubberShortName(id: RubberType): string {
+  return lang.value === 'en' ? EN_RUBBERS[id].shortName : RUBBERS[id].shortName;
+}
+
+function getRubberDesc(id: RubberType): string {
+  return lang.value === 'en' ? EN_RUBBERS[id].description : RUBBERS[id].description;
+}
+
+const currentServeText = computed(() => {
+  const s = currentServe.value;
+  if (lang.value === 'en' && EN_SERVES[s.id]) return EN_SERVES[s.id];
+  return {
+    name: s.name,
+    description: s.description,
+    howToRead: s.howToRead,
+    returnTip: s.returnTip,
+    brushHint: '',
+  };
+});
+
+const currentMakeSpinText = computed(() => {
+  const p = currentMakeSpinPreset.value;
+  if (lang.value === 'en' && EN_SERVES[p.id]) return EN_SERVES[p.id];
+  return {
+    name: p.name,
+    description: p.description,
+    brushHint: p.brushHint,
+  };
+});
+
+let lastCanvasTapMs = 0;
+let lastCanvasTapPos = { x: 0, y: 0 };
+let touchStartPos = { x: 0, y: 0 };
+let touchWasGesture = false;
+
+function onViewportTouchStart(e: TouchEvent) {
+  if (e.touches.length > 1) {
+    touchWasGesture = true;
+    lastCanvasTapMs = 0;
+    return;
+  }
+  const t0 = e.touches[0];
+  touchStartPos = { x: t0.clientX, y: t0.clientY };
+  touchWasGesture = false;
+}
+
+function onViewportTouchMove(e: TouchEvent) {
+  if (e.touches.length > 1) {
+    touchWasGesture = true;
+    lastCanvasTapMs = 0;
+    return;
+  }
+  const t0 = e.touches[0];
+  if (Math.hypot(t0.clientX - touchStartPos.x, t0.clientY - touchStartPos.y) > 12) {
+    touchWasGesture = true;
+    lastCanvasTapMs = 0;
+  }
+}
+
+function onViewportTouchEnd(e: TouchEvent) {
+  if (e.touches.length > 0 || touchWasGesture) {
+    if (e.touches.length === 0) touchWasGesture = false;
+    return;
+  }
+  const t0 = e.changedTouches[0];
+  if (!t0) return;
+  const now = performance.now();
+  const dist = Math.hypot(t0.clientX - lastCanvasTapPos.x, t0.clientY - lastCanvasTapPos.y);
+  if (now - lastCanvasTapMs < 300 && dist < 36) {
+    setCamera(activeCamera.value);
+    lastCanvasTapMs = 0;
+  } else {
+    lastCanvasTapMs = now;
+    lastCanvasTapPos = { x: t0.clientX, y: t0.clientY };
+  }
+}
 
 // Timeline & playback state
 const currentTime = ref(0);
@@ -154,52 +350,56 @@ const currentSpinRps = computed(() => {
 
 const currentPhaseLabel = computed(() => {
   if (currentSample.value.phase === 'serve_dwell') {
-    return 'Контакт: резина чиркает и закручивает мяч';
+    return t.value.phaseDwell;
   }
   if (isMakeSpinMode.value) {
     switch (currentSample.value.phase) {
       case 'serve_toss':
-        return 'Подброс мяча и замах вашей руки';
+        return t.value.phaseTossMake;
       case 'return_flight':
-        return 'Полёт вашей подачи';
+        return t.value.phaseFlightMake;
       case 'return_after_bounce':
-        return 'Отскок на дальней стороне';
+        return t.value.phaseBounceMake;
       default:
-        return 'Завершено';
+        return t.value.phaseDone;
     }
   }
   switch (currentSample.value.phase) {
     case 'serve_toss':
-      return 'Соперник подбрасывает мяч и замахивается';
+      return t.value.phaseToss;
     case 'serve_flight_1':
-      return 'Подача соперника → к его столу';
+      return t.value.phaseFlight1;
     case 'serve_flight_2':
-      return 'Полёт через сетку';
+      return t.value.phaseFlight2;
     case 'serve_after_bounce':
-      return 'Отскок на вашей стороне';
+      return t.value.phaseBounce1;
     case 'return_flight':
-      return 'Ваш приём → к сопернику';
+      return t.value.phaseReturn;
     case 'return_after_bounce':
-      return 'Отскок на стороне соперника';
+      return t.value.phaseReturnBounce;
     default:
-      return 'Завершено';
+      return t.value.phaseDone;
   }
 });
 
 const outcomeBadge = computed(() => {
   switch (simResult.value.outcome) {
     case 'in':
-      return { label: isMakeSpinMode.value ? 'ПОДАЧА В СТОЛ' : 'ПОПАЛ В СТОЛ', cls: 'badge-in', ok: true };
+      return {
+        label: isMakeSpinMode.value ? t.value.outcomeInMake : t.value.outcomeInReceive,
+        cls: 'badge-in',
+        ok: true,
+      };
     case 'net':
-      return { label: 'В СЕТКУ', cls: 'badge-out', ok: false };
+      return { label: t.value.outcomeNet, cls: 'badge-out', ok: false };
     case 'long':
-      return { label: 'ПЕРЕЛЁТ ЗА СТОЛ', cls: 'badge-out', ok: false };
+      return { label: t.value.outcomeLong, cls: 'badge-out', ok: false };
     case 'wide_left':
-      return { label: 'МИМО ВЛЕВО', cls: 'badge-out', ok: false };
+      return { label: t.value.outcomeLeft, cls: 'badge-out', ok: false };
     case 'wide_right':
-      return { label: 'МИМО ВПРАВО', cls: 'badge-out', ok: false };
+      return { label: t.value.outcomeRight, cls: 'badge-out', ok: false };
     case 'short':
-      return { label: 'НЕ ДОЛЕТЕЛ', cls: 'badge-out', ok: false };
+      return { label: t.value.outcomeShort, cls: 'badge-out', ok: false };
   }
 });
 
@@ -309,6 +509,9 @@ function tickPlayback(now: number) {
 
   const total = simResult.value.totalTime;
   if (total <= 0) return;
+  const loopLimit = quizHideReturn.value
+    ? Math.max(0.25, (simResult.value.events.contactTime ?? total) - 0.015)
+    : total;
 
   // Automatic cinematic bullet-time slow-motion right around the racket-ball contact
   // (just like spin-bench: slows down ~8x as the rubber brushes and spins up the ball!)
@@ -322,7 +525,7 @@ function tickPlayback(now: number) {
   }
 
   let nextT = currentTime.value + dtSec * effectiveSpeed;
-  if (nextT >= total) {
+  if (nextT >= loopLimit) {
     nextT = 0; // loop smoothly
   }
   currentTime.value = nextT;
@@ -351,9 +554,21 @@ onMounted(() => {
     sceneEngine.setTime(0);
   }
   playRaf = requestAnimationFrame(tickPlayback);
+
+  // Gently prompt to support the project once after 60s on the page
+  supportAutoTimer = window.setTimeout(() => {
+    if (!supportModalShownOnce.value && !feedbackModalOpen.value) {
+      supportModalOpen.value = true;
+    }
+    supportAutoTimer = null;
+  }, 60_000);
 });
 
 onBeforeUnmount(() => {
+  if (supportAutoTimer !== null) {
+    window.clearTimeout(supportAutoTimer);
+    supportAutoTimer = null;
+  }
   cancelAnimationFrame(playRaf);
   sceneEngine?.dispose();
   sceneEngine = null;
@@ -363,15 +578,47 @@ watch([simResult, fanTrajectories], () => {
   syncSceneSimulation();
 });
 
-watch([showFan, showSpinVectors, showNoSpinGhost, mouseMode], () => {
+watch([showFan, showSpinVectors, showNoSpinGhost, mouseMode, quizHideReturn], () => {
   sceneEngine?.setVisualOptions({
     showFan: showFan.value,
     showSpinVectors: showSpinVectors.value,
     showNoSpinGhost: showNoSpinGhost.value,
+    hideReturnPreview: quizHideReturn.value,
     mouseMode: mouseMode.value,
   });
   syncSceneSimulation();
 });
+
+function submitQuizAttempt() {
+  if (!trainingMode.value || quizChecked.value) return;
+  quizChecked.value = true;
+  revealServeInfo.value = true;
+  quizTotal.value += 1;
+  if (simResult.value.outcome === 'in') {
+    quizScore.value += 1;
+    quizStreak.value += 1;
+    if (quizStreak.value > quizBestStreak.value) {
+      quizBestStreak.value = quizStreak.value;
+      try {
+        localStorage.setItem('ttspin3d_best_streak', String(quizBestStreak.value));
+      } catch {
+        // ignore storage errors
+      }
+    }
+  } else {
+    quizStreak.value = 0;
+  }
+  const contactT = simResult.value.events.contactTime ?? 0.35;
+  currentTime.value = Math.max(0, contactT - 0.14);
+  isPlaying.value = true;
+}
+
+function nextQuizRound() {
+  quizChecked.value = false;
+  revealServeInfo.value = false;
+  resetRacket();
+  pickRandomServe();
+}
 
 // --- Actions ---
 function selectServe(id: string) {
@@ -398,9 +645,11 @@ function selectMakeSpinPreset(id: string) {
 function setMode(mode: AppMode) {
   appMode.value = mode;
   revealServeInfo.value = false;
+  quizChecked.value = false;
   currentTime.value = 0;
   isPlaying.value = true;
   if (mode === 'training') {
+    setCamera('receiver');
     resetRacket();
     pickRandomServe();
   } else if (mode === 'make_spin') {
@@ -522,13 +771,13 @@ function togglePlay() {
 
 <template>
   <div class="app-shell">
-    <!-- Header -->
+    <!-- Desktop Header -->
     <header class="top-bar">
       <div class="brand">
         <div class="brand-dot"></div>
         <div>
-          <span class="brand-title">СпинТренажёр 3D</span>
-          <span class="brand-sub">Приём подач и вращение в настольном теннисе</span>
+          <span class="brand-title">{{ t.brandTitle }}</span>
+          <span class="brand-sub">{{ t.brandSub }}</span>
         </div>
       </div>
 
@@ -539,7 +788,7 @@ function togglePlay() {
           @click="setMode('make_spin')"
         >
           <Disc :size="15" />
-          Сделай спин
+          {{ t.modeMakeSpin }}
         </button>
         <button
           class="pill-btn"
@@ -547,7 +796,7 @@ function togglePlay() {
           @click="setMode('receive')"
         >
           <Sliders :size="15" />
-          Приём подачи
+          {{ t.modeReceive }}
         </button>
         <button
           class="pill-btn"
@@ -555,57 +804,70 @@ function togglePlay() {
           @click="setMode('training')"
         >
           <GraduationCap :size="15" />
-          Тренировка<span class="hide-mobile"> (угадай подачу)</span>
+          {{ t.modeTrainingFull }}
         </button>
 
         <div class="divider-v"></div>
 
+        <div class="fan-axis-switch" title="Уровень настроек / Skill level">
+          <button :class="{ active: skillLevel === 'beginner' }" @click="skillLevel = 'beginner'">
+            {{ t.levelBeginner }}
+          </button>
+          <button :class="{ active: skillLevel === 'expert' }" @click="skillLevel = 'expert'">
+            {{ t.levelExpert }}
+          </button>
+        </div>
+
         <label v-if="isMakeSpinMode" class="toggle-chip">
           <input type="checkbox" v-model="showNoSpinGhost" />
-          <span>Сравнить без спина</span>
+          <span>{{ t.compareNoSpin }}</span>
         </label>
 
         <label class="toggle-chip">
           <input type="checkbox" v-model="showSpinVectors" />
-          <span>Стрелки вращения</span>
+          <span>{{ t.spinVectors }}</span>
         </label>
+
+        <div class="divider-v"></div>
+
+        <button class="pill-btn" @click="shareCurrentSetup" :title="t.share">
+          <component :is="shareCopied ? Check : Share2" :size="14" />
+          {{ shareCopied ? t.copied : t.share }}
+        </button>
+
+        <button class="pill-btn" @click="feedbackModalOpen = true" :title="t.feedbackTitle">
+          <MessageSquarePlus :size="14" />
+          {{ t.feedbackBtn }}
+        </button>
+
+        <button class="pill-btn" @click="helpTourOpen = true" :title="t.helpBtn">
+          <HelpCircle :size="14" />
+        </button>
+
+        <button class="pill-btn lang-btn" @click="toggleLang">
+          {{ lang === 'ru' ? 'EN' : 'RU' }}
+        </button>
+
+        <button class="pill-btn support-btn" @click="supportModalOpen = true">
+          <Heart :size="14" />
+          {{ t.support }}
+        </button>
       </div>
     </header>
 
     <!-- Main Workspace -->
     <main class="workspace">
-      <!-- Left Control Sidebar (bottom tabbed panel on mobile) -->
+      <!-- Desktop Left Control Sidebar -->
       <aside class="sidebar">
-        <!-- Mobile-only Sticky Tab Switcher -->
-        <div class="mobile-tab-bar" role="tablist">
-          <button
-            class="mobile-tab-btn"
-            :class="{ active: mobileTab === 'controls' }"
-            @click="mobileTab = 'controls'"
-          >
-            {{ isMakeSpinMode ? 'Подача' : 'Ракетка' }}
-          </button>
-          <button
-            class="mobile-tab-btn"
-            :class="{ active: mobileTab === 'diagram' }"
-            @click="mobileTab = 'diagram'"
-          >
-            Схема
-          </button>
-          <button
-            class="mobile-tab-btn"
-            :class="{ active: mobileTab === 'info' }"
-            @click="mobileTab = 'info'"
-          >
-            Разбор и накладка
-          </button>
-        </div>
-
-        <!-- Outcome Banner (hidden on mobile controls/diagram tabs since 3D viewport shows compact status pill) -->
-        <section
-          class="panel outcome-panel"
-          :class="[outcomeBadge.cls, { 'mobile-hidden': mobileTab !== 'info' }]"
-        >
+        <!-- Outcome Banner (hidden until checked in Quiz mode) -->
+        <section v-if="quizHideReturn" class="panel outcome-panel badge-quiz">
+          <div class="outcome-header">
+            <GraduationCap :size="20" />
+            <strong>{{ t.quizWaitingTitle }}</strong>
+          </div>
+          <p class="outcome-text">{{ t.quizWaitingText }}</p>
+        </section>
+        <section v-else class="panel outcome-panel" :class="outcomeBadge.cls">
           <div class="outcome-header">
             <component :is="outcomeBadge.ok ? CheckCircle2 : XCircle" :size="20" />
             <strong>{{ outcomeBadge.label }}</strong>
@@ -614,30 +876,30 @@ function togglePlay() {
         </section>
 
         <!-- Racket Sliders: Make the Spin vs Receive -->
-        <section v-if="isMakeSpinMode" class="panel" :class="{ 'mobile-hidden': mobileTab !== 'controls' }">
+        <section v-if="isMakeSpinMode" class="panel">
           <div class="panel-head">
-            <h3>Ваша подача (угол и мах)</h3>
+            <h3>{{ t.yourServeTitle }}</h3>
             <div class="head-btns">
               <div class="fan-axis-switch">
                 <button :class="{ active: makeSpin.armSide === 'right' }" @click="makeSpin.armSide = 'right'">
-                  Правша
+                  {{ t.rightHand }}
                 </button>
                 <button :class="{ active: makeSpin.armSide === 'left' }" @click="makeSpin.armSide = 'left'">
-                  Левша
+                  {{ t.leftHand }}
                 </button>
               </div>
-              <button class="mini-btn" @click="selectMakeSpinPreset(selectedMakeSpinId)" title="Сбросить к эталону подачи">
+              <button class="mini-btn" @click="selectMakeSpinPreset(selectedMakeSpinId)" :title="t.resetPreset">
                 <RotateCcw :size="13" />
-                Эталон
+                {{ t.resetPreset }}
               </button>
             </div>
           </div>
 
           <div class="slider-group">
             <div class="slider-label">
-              <span>Наклон ракетки</span>
+              <span>{{ t.pitchShort }}</span>
               <span class="slider-val">
-                {{ makeSpin.pitchDeg > 0 ? `+${makeSpin.pitchDeg}° (откр.)` : makeSpin.pitchDeg < 0 ? `${makeSpin.pitchDeg}° (закр.)` : '0° (вертик.)' }}
+                {{ makeSpin.pitchDeg > 0 ? `+${makeSpin.pitchDeg}° (${t.openAbbr})` : makeSpin.pitchDeg < 0 ? `${makeSpin.pitchDeg}° (${t.closeAbbr})` : `0° (${t.vertAbbr})` }}
               </span>
             </div>
             <input type="range" min="-50" max="55" step="1" v-model.number="makeSpin.pitchDeg" />
@@ -645,87 +907,89 @@ function togglePlay() {
 
           <div class="slider-group">
             <div class="slider-label">
-              <span>Поворот ракетки</span>
+              <span>{{ t.yawShort }}</span>
               <span class="slider-val">
-                {{ makeSpin.yawDeg > 0 ? `+${makeSpin.yawDeg}° (вправо)` : makeSpin.yawDeg < 0 ? `${makeSpin.yawDeg}° (влево)` : '0° (прямо)' }}
+                {{ makeSpin.yawDeg > 0 ? `+${makeSpin.yawDeg}° (${t.rightAbbr})` : makeSpin.yawDeg < 0 ? `${makeSpin.yawDeg}° (${t.leftAbbr})` : `0° (${t.straightAbbr})` }}
               </span>
             </div>
             <input type="range" min="-45" max="45" step="1" v-model.number="makeSpin.yawDeg" />
           </div>
 
-          <div class="slider-group">
-            <div class="slider-label">
-              <span>Мах вверх / вниз</span>
-              <span class="slider-val">
-                {{ makeSpin.swingElevationDeg > 0 ? `+${makeSpin.swingElevationDeg}° (вверх)` : makeSpin.swingElevationDeg < 0 ? `${makeSpin.swingElevationDeg}° (вниз)` : '0° (ровно)' }}
-              </span>
+          <template v-if="skillLevel === 'expert'">
+            <div class="slider-group">
+              <div class="slider-label">
+                <span>{{ t.swingElevLabel }}</span>
+                <span class="slider-val">
+                  {{ makeSpin.swingElevationDeg > 0 ? `+${makeSpin.swingElevationDeg}° (${t.upAbbr})` : makeSpin.swingElevationDeg < 0 ? `${makeSpin.swingElevationDeg}° (${t.downAbbr})` : `0° (${t.flatAbbr})` }}
+                </span>
+              </div>
+              <input type="range" min="-60" max="50" step="1" v-model.number="makeSpin.swingElevationDeg" />
             </div>
-            <input type="range" min="-60" max="50" step="1" v-model.number="makeSpin.swingElevationDeg" />
-          </div>
 
-          <div class="slider-group">
-            <div class="slider-label">
-              <span>Боковой мах (влево / вправо)</span>
-              <span class="slider-val">
-                {{ makeSpin.swingAzimuthDeg > 0 ? `+${makeSpin.swingAzimuthDeg}° (вправо)` : makeSpin.swingAzimuthDeg < 0 ? `${makeSpin.swingAzimuthDeg}° (влево)` : '0° (прямо)' }}
-              </span>
+            <div class="slider-group">
+              <div class="slider-label">
+                <span>{{ t.swingAzimLabel }}</span>
+                <span class="slider-val">
+                  {{ makeSpin.swingAzimuthDeg > 0 ? `+${makeSpin.swingAzimuthDeg}° (${t.rightAbbr})` : makeSpin.swingAzimuthDeg < 0 ? `${makeSpin.swingAzimuthDeg}° (${t.leftAbbr})` : `0° (${t.straightAbbr})` }}
+                </span>
+              </div>
+              <input type="range" min="-65" max="65" step="1" v-model.number="makeSpin.swingAzimuthDeg" />
             </div>
-            <input type="range" min="-65" max="65" step="1" v-model.number="makeSpin.swingAzimuthDeg" />
-          </div>
 
-          <div class="slider-group">
-            <div class="slider-label">
-              <span>Скорость маха</span>
-              <span class="slider-val">{{ makeSpin.swingSpeed.toFixed(1) }} м/с</span>
+            <div class="slider-group">
+              <div class="slider-label">
+                <span>{{ t.swingSpeedLabel }}</span>
+                <span class="slider-val">{{ makeSpin.swingSpeed.toFixed(1) }} {{ t.msUnit }}</span>
+              </div>
+              <input type="range" min="2.8" max="8.4" step="0.2" v-model.number="makeSpin.swingSpeed" />
             </div>
-            <input type="range" min="2.8" max="8.4" step="0.2" v-model.number="makeSpin.swingSpeed" />
-          </div>
+          </template>
         </section>
 
-        <section v-else class="panel" :class="{ 'mobile-hidden': mobileTab !== 'controls' }">
+        <section v-else class="panel">
           <div class="panel-head">
-            <h3>Положение и движение ракетки</h3>
+            <h3>{{ t.racketTitle }}</h3>
             <div class="head-btns">
-              <button class="mini-btn accent" @click="applyOptimalAngles" title="Автоматически выставить оптимальный угол">
+              <button v-if="!quizHideReturn" class="mini-btn accent" @click="applyOptimalAngles">
                 <Sparkles :size="13" />
-                Подобрать угол
+                {{ t.autoAngle }}
               </button>
-              <button class="mini-btn" @click="resetRacket" title="Сбросить ракетку в 0°">
+              <button class="mini-btn" @click="resetRacket">
                 <RotateCcw :size="13" />
               </button>
             </div>
           </div>
 
-          <div class="presets-caption">Быстрые заготовки (сразу сбрасываются при изменении ползунков):</div>
+          <div class="presets-caption">{{ t.presetsCaption }}</div>
           <div class="stroke-presets">
             <button
               class="stroke-btn"
               :class="{ active: activeStrokePreset === 'push' }"
               @click="applyReturnStyle('push')"
             >
-              Подрезка (вниз)
+              {{ t.presetPush }}
             </button>
             <button
               class="stroke-btn"
               :class="{ active: activeStrokePreset === 'block' }"
               @click="applyReturnStyle('block')"
             >
-              Блок (ровно)
+              {{ t.presetBlock }}
             </button>
             <button
               class="stroke-btn"
               :class="{ active: activeStrokePreset === 'loop' }"
               @click="applyReturnStyle('loop')"
             >
-              Накат / Топспин (вверх)
+              {{ t.presetLoop }}
             </button>
           </div>
 
           <div class="slider-group">
             <div class="slider-label">
-              <span>Наклон (открыть / закрыть)</span>
+              <span>{{ t.pitchLabel }}</span>
               <span class="slider-val">
-                {{ receiver.pitchDeg > 0 ? `+${receiver.pitchDeg}° (откр.)` : receiver.pitchDeg < 0 ? `${receiver.pitchDeg}° (закр.)` : '0° (вертик.)' }}
+                {{ receiver.pitchDeg > 0 ? `+${receiver.pitchDeg}° (${t.openAbbr})` : receiver.pitchDeg < 0 ? `${receiver.pitchDeg}° (${t.closeAbbr})` : `0° (${t.vertAbbr})` }}
               </span>
             </div>
             <input
@@ -736,17 +1000,17 @@ function togglePlay() {
               v-model.number="receiver.pitchDeg"
             />
             <div class="slider-hints">
-              <span>Закрыть (-45°)</span>
+              <span>{{ t.closeHint }}</span>
               <span>0°</span>
-              <span>Открыть (+55°)</span>
+              <span>{{ t.openHint }}</span>
             </div>
           </div>
 
           <div class="slider-group">
             <div class="slider-label">
-              <span>Поворот (влево / вправо)</span>
+              <span>{{ t.yawLabel }}</span>
               <span class="slider-val">
-                {{ receiver.yawDeg > 0 ? `+${receiver.yawDeg}° (вправо)` : receiver.yawDeg < 0 ? `${receiver.yawDeg}° (влево)` : '0° (прямо)' }}
+                {{ receiver.yawDeg > 0 ? `+${receiver.yawDeg}° (${t.rightAbbr})` : receiver.yawDeg < 0 ? `${receiver.yawDeg}° (${t.leftAbbr})` : `0° (${t.straightAbbr})` }}
               </span>
             </div>
             <input
@@ -757,58 +1021,61 @@ function togglePlay() {
               v-model.number="receiver.yawDeg"
             />
             <div class="slider-hints">
-              <span>Влево (-45°)</span>
-              <span>Прямо</span>
-              <span>Вправо (+45°)</span>
+              <span>{{ t.leftHint }}</span>
+              <span>{{ t.straightHint }}</span>
+              <span>{{ t.rightHint }}</span>
             </div>
           </div>
 
-          <div class="slider-group">
-            <div class="slider-label">
-              <span>Движение вперёд (сила)</span>
-              <span class="slider-val">{{ receiver.forwardSpeed.toFixed(1) }} м/с</span>
+          <template v-if="skillLevel === 'expert'">
+            <div class="slider-group">
+              <div class="slider-label">
+                <span>{{ t.forwardSpeedLabel }}</span>
+                <span class="slider-val">{{ receiver.forwardSpeed.toFixed(1) }} {{ t.msUnit }}</span>
+              </div>
+              <input
+                type="range"
+                min="0"
+                max="3.6"
+                step="0.1"
+                v-model.number="receiver.forwardSpeed"
+              />
+              <div class="slider-hints">
+                <span>{{ t.blockSpeedHint }}</span>
+                <span>{{ t.medSpeedHint }}</span>
+                <span>{{ t.fastSpeedHint }}</span>
+              </div>
             </div>
-            <input
-              type="range"
-              min="0"
-              max="3.6"
-              step="0.1"
-              v-model.number="receiver.forwardSpeed"
-            />
-            <div class="slider-hints">
-              <span>Подставка (0)</span>
-              <span>Средний</span>
-              <span>Активно (3.6)</span>
-            </div>
-          </div>
 
-          <div class="slider-group">
-            <div class="slider-label">
-              <span>Мах кистью (подрезка / скрутка)</span>
-              <span class="slider-val">
-                {{ receiver.verticalBrush > 0 ? `+${receiver.verticalBrush.toFixed(1)} вверх` : receiver.verticalBrush < 0 ? `${receiver.verticalBrush.toFixed(1)} вниз` : '0 (блок)' }}
-              </span>
+            <div class="slider-group">
+              <div class="slider-label">
+                <span>{{ t.verticalBrushLabel }}</span>
+                <span class="slider-val">
+                  {{ receiver.verticalBrush > 0 ? `+${receiver.verticalBrush.toFixed(1)} ${t.upAbbr}` : receiver.verticalBrush < 0 ? `${receiver.verticalBrush.toFixed(1)} ${t.downAbbr}` : `0 (${t.blockAbbr})` }}
+                </span>
+              </div>
+              <input
+                type="range"
+                min="-2.4"
+                max="2.4"
+                step="0.1"
+                v-model.number="receiver.verticalBrush"
+              />
+              <div class="slider-hints">
+                <span>{{ t.pushBrushHint }}</span>
+                <span>{{ t.blockAbbr }}</span>
+                <span>{{ t.loopBrushHint }}</span>
+              </div>
             </div>
-            <input
-              type="range"
-              min="-2.4"
-              max="2.4"
-              step="0.1"
-              v-model.number="receiver.verticalBrush"
-            />
-            <div class="slider-hints">
-              <span>Подрезка вниз</span>
-              <span>Блок</span>
-              <span>Топспин вверх</span>
-            </div>
-          </div>
+          </template>
+          <p v-else class="rubber-desc">{{ t.beginnerNote }}</p>
         </section>
 
-        <!-- 2D Contact Schematic -->
-        <section class="panel" :class="{ 'mobile-hidden': mobileTab !== 'diagram' }">
+        <!-- 2D Contact Schematic (Expert mode) -->
+        <section v-if="skillLevel === 'expert'" class="panel">
           <div class="panel-head">
-            <h3>Схема контакта с мячом</h3>
-            <span class="muted-tag">{{ currentSpinRps }} об/с</span>
+            <h3>{{ t.diagramTitle }}</h3>
+            <span class="muted-tag">{{ currentSpinRps }} {{ t.rpsUnit }}</span>
           </div>
           <ContactDiagram
             v-if="isMakeSpinMode"
@@ -827,16 +1094,16 @@ function togglePlay() {
             :sim="simResult"
           />
           <div class="mini-legend">
-            <span><i class="dot yellow"></i> Угол ракетки</span>
-            <span><i class="dot white"></i> Движение руки</span>
-            <span><i class="dot red"></i> Увод от спина</span>
+            <span><i class="dot yellow"></i> {{ t.legendAngle }}</span>
+            <span><i class="dot white"></i> {{ t.legendHand }}</span>
+            <span><i class="dot red"></i> {{ t.legendSpin }}</span>
           </div>
         </section>
 
-        <!-- Rubber Selector -->
-        <section class="panel" :class="{ 'mobile-hidden': mobileTab !== 'info' }">
+        <!-- Rubber Selector (Expert mode) -->
+        <section v-if="skillLevel === 'expert'" class="panel">
           <div class="panel-head">
-            <h3>Ваша накладка</h3>
+            <h3>{{ t.rubberTitle }}</h3>
           </div>
           <div class="rubber-grid">
             <button
@@ -846,26 +1113,26 @@ function togglePlay() {
               :class="{ active: (isMakeSpinMode ? makeSpin.rubber : receiver.rubber) === r.id }"
               @click="setRubber(r.id)"
             >
-              {{ r.shortName }}
+              {{ getRubberShortName(r.id) }}
             </button>
           </div>
-          <p class="rubber-desc">{{ RUBBERS[isMakeSpinMode ? makeSpin.rubber : receiver.rubber].description }}</p>
+          <p class="rubber-desc">{{ getRubberDesc(isMakeSpinMode ? makeSpin.rubber : receiver.rubber) }}</p>
         </section>
 
         <!-- Serve Info / Breakdown -->
-        <section v-if="isMakeSpinMode" class="panel serve-info" :class="{ 'mobile-hidden': mobileTab !== 'info' }">
+        <section v-if="isMakeSpinMode" class="panel serve-info">
           <div class="panel-head">
-            <h3>{{ currentMakeSpinPreset.name }}</h3>
+            <h3>{{ currentMakeSpinText.name }}</h3>
           </div>
-          <p class="info-line">{{ currentMakeSpinPreset.description }}</p>
+          <p class="info-line">{{ currentMakeSpinText.description }}</p>
           <p class="info-line tip">
-            <strong>Движение ракетки:</strong> {{ currentMakeSpinPreset.brushHint }}
+            <strong>{{ t.brushLabel }}</strong> {{ currentMakeSpinText.brushHint }}
           </p>
         </section>
-        <section v-else class="panel serve-info" :class="{ 'mobile-hidden': mobileTab !== 'info' }">
+        <section v-else class="panel serve-info">
           <div class="panel-head">
             <h3>
-              {{ trainingMode && !revealServeInfo ? 'Скрытая подача (Тренировка)' : currentServe.name }}
+              {{ trainingMode && !revealServeInfo ? t.hiddenServeTitle : currentServeText.name }}
             </h3>
             <button
               v-if="trainingMode"
@@ -873,32 +1140,44 @@ function togglePlay() {
               @click="revealServeInfo = !revealServeInfo"
             >
               <component :is="revealServeInfo ? EyeOff : Eye" :size="13" />
-              {{ revealServeInfo ? 'Скрыть' : 'Показать разбор' }}
+              {{ revealServeInfo ? t.hideBreakdown : t.showBreakdown }}
             </button>
           </div>
 
           <template v-if="!trainingMode || revealServeInfo">
-            <p class="info-line">{{ currentServe.description }}</p>
+            <p class="info-line">{{ currentServeText.description }}</p>
             <p class="info-line">
-              <strong>Как читать:</strong> {{ currentServe.howToRead }}
+              <strong>{{ t.howToRead }}</strong> {{ currentServeText.howToRead }}
             </p>
             <p class="info-line tip">
-              <strong>Совет:</strong> {{ currentServe.returnTip }}
+              <strong>{{ t.tipLabel }}</strong> {{ currentServeText.returnTip }}
             </p>
           </template>
           <template v-else>
-            <p class="info-line">
-              Посмотрите на вращение двухцветного мяча и бирюзовые стрелки, выставьте угол ракетки ползунками и проверьте, попадёт ли мяч в стол!
-            </p>
+            <p class="info-line">{{ t.trainingPrompt }}</p>
           </template>
         </section>
+
+        <!-- Persistent SEO Guide & Internal Links (stays in DOM after Vue mount) -->
+        <SeoGuidePanel
+          :lang="lang"
+          :serve-id="isMakeSpinMode ? selectedMakeSpinId : selectedServeId"
+          :rubber="isMakeSpinMode ? makeSpin.rubber : receiver.rubber"
+        />
       </aside>
 
       <!-- Right 3D Stage + Timeline + Serve Strip -->
       <section class="stage-column">
         <!-- 3D Viewport -->
         <div class="viewport-wrapper">
-          <div ref="viewportRef" class="viewport-canvas"></div>
+          <div
+            ref="viewportRef"
+            class="viewport-canvas"
+            @dblclick="setCamera(activeCamera)"
+            @touchstart.passive="onViewportTouchStart"
+            @touchmove.passive="onViewportTouchMove"
+            @touchend="onViewportTouchEnd"
+          ></div>
 
           <!-- Top-Left Camera & Mouse Mode Controls -->
           <div class="overlay-top-left">
@@ -906,60 +1185,124 @@ function togglePlay() {
               <div class="cam-bar">
                 <Camera :size="14" class="cam-icon" />
                 <button :class="{ active: activeCamera === 'receiver' }" @click="setCamera('receiver')">
-                  {{ isMakeSpinMode ? 'От подающего' : 'От принимающего' }}
+                  {{ isMakeSpinMode ? t.camServer : t.camReceiver }}
                 </button>
                 <button v-if="!isMakeSpinMode" :class="{ active: activeCamera === 'opponent' }" @click="setCamera('opponent')">
-                  Соперник (подача)
+                  {{ t.camOpponent }}
                 </button>
                 <button :class="{ active: activeCamera === 'contact' }" @click="setCamera('contact')">
-                  {{ isMakeSpinMode ? 'Крупно рука и мяч' : 'Крупно контакт' }}
+                  {{ isMakeSpinMode ? t.camHandBall : t.camContact }}
                 </button>
                 <button :class="{ active: activeCamera === 'side' }" @click="setCamera('side')">
-                  Сбоку
+                  {{ t.camSide }}
                 </button>
                 <button :class="{ active: activeCamera === 'top' }" @click="setCamera('top')">
-                  Сверху
+                  {{ t.camTop }}
                 </button>
               </div>
 
               <div v-if="!isMakeSpinMode" class="cam-bar mode-bar">
-                <span class="mode-label">Мышь:</span>
+                <span class="mode-label">{{ t.mouseLabel }}</span>
                 <button :class="{ active: mouseMode === 'camera' }" @click="mouseMode = 'camera'">
-                  Камера
+                  {{ t.mouseCamera }}
                 </button>
                 <button :class="{ active: mouseMode === 'racket', 'active-racket': mouseMode === 'racket' }" @click="mouseMode = 'racket'">
-                  Крутить ракетку
+                  {{ t.mouseRacket }}
                 </button>
               </div>
+
+              <!-- Mobile-only utility buttons (pinned top-right on mobile) -->
             </div>
             <div class="viewport-hint">
-              {{
-                mouseMode === 'racket'
-                  ? 'Режим ракетки: тяните ЛКМ в любом месте сцены, чтобы наклонять и поворачивать ракетку · Колесо — зум'
-                  : 'Режим камеры: ЛКМ — вращать камеру · ПКМ — сдвиг · Колесо — зум'
-              }}
+              {{ mouseMode === 'racket' ? t.hintRacket : t.hintCamera }}
             </div>
           </div>
 
-          <!-- Top-Right 3D Legend -->
+          <div class="cam-bar mobile-util-bar">
+            <button @click="helpTourOpen = true" :title="t.helpBtn">
+              <HelpCircle :size="13" />
+            </button>
+            <button @click="shareCurrentSetup" :title="t.share">
+              <component :is="shareCopied ? Check : Share2" :size="13" />
+            </button>
+            <button @click="feedbackModalOpen = true" :title="t.feedbackTitle">
+              <MessageSquarePlus :size="13" />
+            </button>
+            <button @click="toggleLang">{{ lang === 'ru' ? 'EN' : 'RU' }}</button>
+            <button class="support-mini" @click="supportModalOpen = true" :title="t.supportFull">
+              🏓
+            </button>
+          </div>
+
+          <!-- Top-Right 3D Legend (desktop) -->
           <div class="overlay-top-right">
-            <div class="legend-item"><i class="dot red"></i> Соперник (красная ракетка)</div>
-            <div class="legend-item"><i class="dot cyan"></i> Вы (голубая ракетка)</div>
-            <div class="legend-item"><i class="dot green"></i> Траектория подачи</div>
-            <div class="legend-item"><i class="dot amber"></i> Ваш приём (в стол)</div>
+            <div class="legend-item"><i class="dot red"></i> {{ t.legendOpponent }}</div>
+            <div class="legend-item"><i class="dot cyan"></i> {{ t.legendYou }}</div>
+            <div class="legend-item"><i class="dot green"></i> {{ t.legendServe }}</div>
+            <div class="legend-item"><i class="dot amber"></i> {{ t.legendReturn }}</div>
           </div>
 
           <!-- Bottom-Left Live Phase Pill -->
           <div class="overlay-bottom-left">
             <span class="phase-pill">{{ currentPhaseLabel }}</span>
-            <span class="time-pill">{{ currentTime.toFixed(2) }} с / {{ simResult.totalTime.toFixed(2) }} с</span>
+            <span class="time-pill">{{ currentTime.toFixed(2) }} {{ t.secUnit }} / {{ simResult.totalTime.toFixed(2) }} {{ t.secUnit }}</span>
           </div>
 
           <!-- Mobile-only compact live outcome pill -->
-          <div class="overlay-bottom-right" :class="outcomeBadge.cls">
+          <div v-if="quizHideReturn" class="overlay-bottom-right badge-quiz">
+            <GraduationCap :size="14" />
+            <span>{{ t.quizHiddenOutcome }}</span>
+          </div>
+          <div v-else class="overlay-bottom-right" :class="outcomeBadge.cls">
             <component :is="outcomeBadge.ok ? CheckCircle2 : XCircle" :size="14" />
             <span>{{ outcomeBadge.label }}</span>
           </div>
+        </div>
+
+        <!-- Dedicated Mobile CapCut-style Dock (<= 900px) -->
+        <div class="mobile-only-dock">
+          <MobileBottomPanel
+            :lang="lang"
+            v-model:skill-level="skillLevel"
+            :app-mode="appMode"
+            :selected-serve-id="selectedServeId"
+            :selected-make-spin-id="selectedMakeSpinId"
+            :current-serve="currentServe"
+            :current-make-spin-preset="currentMakeSpinPreset"
+            :receiver="receiver"
+            :make-spin="makeSpin"
+            :sim-result="simResult"
+            :current-time="currentTime"
+            :is-playing="isPlaying"
+            v-model:playback-speed="playbackSpeed"
+            :speed-options="speedOptions"
+            v-model:reveal-serve-info="revealServeInfo"
+            v-model:show-spin-vectors="showSpinVectors"
+            v-model:show-no-spin-ghost="showNoSpinGhost"
+            :current-spin-rps="currentSpinRps"
+            :make-spin-forward-for-diagram="makeSpinForwardForDiagram"
+            :make-spin-vertical-for-diagram="makeSpinVerticalForDiagram"
+            :active-stroke-preset="activeStrokePreset"
+            :outcome-badge="outcomeBadge"
+            :quiz-checked="quizChecked"
+            :quiz-score="quizScore"
+            :quiz-total="quizTotal"
+            :quiz-streak="quizStreak"
+            :quiz-best-streak="quizBestStreak"
+            @set-mode="setMode"
+            @select-serve="selectServe"
+            @select-make-spin-preset="selectMakeSpinPreset"
+            @pick-random-serve="pickRandomServe"
+            @apply-optimal-angles="applyOptimalAngles"
+            @apply-return-style="applyReturnStyle"
+            @reset-racket="resetRacket"
+            @set-rubber="setRubber"
+            @toggle-play="togglePlay"
+            @jump-to-time="jumpToTime"
+            @scrub="(val) => { isPlaying = false; currentTime = val; sceneEngine?.setTime(val); }"
+            @submit-quiz="submitQuizAttempt"
+            @next-quiz="nextQuizRound"
+          />
         </div>
 
         <!-- Scrubbable Timeline Bar -->
@@ -1010,24 +1353,56 @@ function togglePlay() {
           </div>
         </div>
 
-        <!-- Serve Presets Strip -->
-        <div class="serves-strip">
+        <!-- Quiz Control Bar (in Return Quiz mode — hides serve list so there are zero spoilers!) -->
+        <div v-if="trainingMode" class="serves-strip quiz-strip">
+          <div class="quiz-bar-inner">
+            <div class="quiz-stats">
+              <span class="quiz-stat-pill">
+                {{ t.quizRound }} <strong>#{{ quizTotal + (quizChecked ? 0 : 1) }}</strong>
+              </span>
+              <span class="quiz-stat-pill">
+                {{ t.quizScore }}: <strong>{{ quizScore }} / {{ quizTotal }}</strong>
+              </span>
+              <span class="quiz-stat-pill streak">
+                {{ t.quizStreak }}: <strong>{{ quizStreak }}</strong> ({{ t.quizBest }}: {{ quizBestStreak }})
+              </span>
+              <span v-if="quizChecked" class="quiz-reveal-name">
+                🏓 {{ currentServeText.name }}
+              </span>
+            </div>
+            <div class="quiz-actions">
+              <button
+                v-if="!quizChecked"
+                class="quiz-primary-btn"
+                @click="submitQuizAttempt"
+              >
+                🏓 {{ t.quizCheckBtn }}
+              </button>
+              <button
+                v-else
+                class="quiz-primary-btn next"
+                @click="nextQuizRound"
+              >
+                {{ t.quizNextBtn }}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Serve Presets Strip (desktop: Receive & Make-Spin modes) -->
+        <div v-else class="serves-strip">
           <div class="serves-head">
             <span class="serves-title">
-              {{
-                isMakeSpinMode
-                  ? 'Выберите подачу (ваша рука выполнит точное движение и создаст вращение):'
-                  : 'Что подаёт соперник (анимация подачи + вращение):'
-              }}
+              {{ isMakeSpinMode ? t.servesTitleMake : t.servesTitleReceive }}
             </span>
             <div class="serves-head-actions">
               <button class="random-btn" @click="currentTime = 0; isPlaying = true">
                 <RotateCcw :size="13" />
-                Повторить подачу
+                {{ t.replayServe }}
               </button>
               <button v-if="!isMakeSpinMode" class="random-btn" @click="pickRandomServe">
                 <Shuffle :size="14" />
-                Случайная подача
+                {{ t.randomServe }}
               </button>
             </div>
           </div>
@@ -1039,18 +1414,10 @@ function togglePlay() {
               :class="{ active: selectedMakeSpinId === preset.id }"
               @click="selectMakeSpinPreset(preset.id)"
             >
-              {{ preset.name }}
+              {{ getServeName(preset.id, preset.name) }}
             </button>
           </div>
           <div v-else class="serves-list">
-            <button
-              class="serve-pill mobile-random-pill"
-              @click="pickRandomServe"
-              title="Случайная подача"
-            >
-              <Shuffle :size="13" />
-              Случайная
-            </button>
             <button
               v-for="serve in SERVE_PRESETS"
               :key="serve.id"
@@ -1058,12 +1425,30 @@ function togglePlay() {
               :class="{ active: selectedServeId === serve.id }"
               @click="selectServe(serve.id)"
             >
-              {{ trainingMode && !revealServeInfo && selectedServeId === serve.id ? '??? (Скрыта)' : serve.name }}
+              {{ trainingMode && !revealServeInfo && selectedServeId === serve.id ? t.hiddenPill : getServeName(serve.id, serve.name) }}
             </button>
           </div>
         </div>
       </section>
     </main>
+
+    <!-- Support Developer Modal -->
+    <SupportModal :open="supportModalOpen" :lang="lang" @close="supportModalOpen = false" />
+
+    <!-- Feedback & Suggestions Modal -->
+    <FeedbackModal
+      :open="feedbackModalOpen"
+      :lang="lang"
+      :current-setup-url="currentShareUrl"
+      @close="feedbackModalOpen = false"
+    />
+
+    <!-- First-Visit Onboarding & Contextual Mode Tips -->
+    <OnboardingTour
+      :lang="lang"
+      :app-mode="appMode"
+      v-model:force-welcome-open="helpTourOpen"
+    />
   </div>
 </template>
 
@@ -1282,6 +1667,13 @@ function togglePlay() {
 .outcome-panel.badge-out {
   background: rgba(239, 68, 68, 0.12);
   border-color: rgba(239, 68, 68, 0.42);
+}
+.outcome-panel.badge-quiz {
+  background: rgba(56, 189, 248, 0.12);
+  border-color: rgba(56, 189, 248, 0.42);
+}
+.badge-quiz .outcome-header {
+  color: #7dd3fc;
 }
 
 .outcome-header {
@@ -1782,6 +2174,64 @@ function togglePlay() {
   color: #fff;
 }
 
+.quiz-bar-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.quiz-stats {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.quiz-stat-pill {
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+.quiz-stat-pill strong {
+  color: #f8fafc;
+}
+
+.quiz-stat-pill.streak strong {
+  color: #fde68a;
+}
+
+.quiz-reveal-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: #7dd3fc;
+  padding-left: 4px;
+}
+
+.quiz-primary-btn {
+  padding: 9px 18px;
+  border-radius: 10px;
+  border: none;
+  background: var(--accent-amber);
+  color: #0f172a;
+  font-size: 13.5px;
+  font-weight: 700;
+  transition: transform 0.1s;
+}
+
+.quiz-primary-btn:hover {
+  transform: scale(1.03);
+}
+
+.quiz-primary-btn.next {
+  background: #38bdf8;
+}
+
 .serve-pill.active {
   background: var(--accent-amber);
   border-color: var(--accent-amber);
@@ -1789,53 +2239,38 @@ function togglePlay() {
   font-weight: 600;
 }
 
-.mobile-tab-bar,
-.overlay-bottom-right,
-.mobile-random-pill {
+.pill-btn.lang-btn {
+  font-weight: 700;
+  min-width: 38px;
+  justify-content: center;
+}
+
+.pill-btn.support-btn {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #fde68a;
+}
+
+.pill-btn.support-btn:hover {
+  background: rgba(245, 158, 11, 0.28);
+  color: #fffbeb;
+}
+
+.mobile-only-dock,
+.mobile-util-bar,
+.overlay-bottom-right {
   display: none;
 }
 
 @media (max-width: 900px) {
-  .top-bar {
-    padding: 5px 8px;
-    gap: 5px;
-  }
-
-  .brand {
-    display: none;
-  }
-
-  .divider-v,
-  .hide-mobile {
-    display: none;
-  }
-
-  .top-actions {
-    width: 100%;
-    gap: 4px;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-
-  .top-actions::-webkit-scrollbar {
-    display: none;
-  }
-
-  .pill-btn {
-    flex: 1 0 auto;
-    justify-content: center;
-    padding: 5px 8px;
-    font-size: 11.5px;
-    gap: 4px;
-    white-space: nowrap;
-  }
-
-  .toggle-chip {
-    flex: 0 0 auto;
-    font-size: 11px;
-    padding: 2px 4px;
-    white-space: nowrap;
+  /* Dedicated Mobile Layout: 52dvh clean 3D viewport + 48dvh CapCut-style dock */
+  .top-bar,
+  .sidebar,
+  .timeline-bar,
+  .serves-strip,
+  .viewport-hint,
+  .overlay-top-right {
+    display: none !important;
   }
 
   .workspace {
@@ -1847,22 +2282,31 @@ function togglePlay() {
   }
 
   .stage-column {
-    order: -1;
-    flex: 0 0 auto;
-    border-bottom: 1px solid var(--border);
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
   }
 
   .viewport-wrapper {
-    flex: 0 0 auto;
-    height: 30dvh;
-    min-height: 180px;
-    max-height: 290px;
+    flex: 0 0 50dvh;
+    min-height: 240px;
+    max-height: 54dvh;
+  }
+
+  .mobile-only-dock {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
   }
 
   .overlay-top-left {
-    top: 6px;
-    left: 6px;
-    right: 6px;
+    top: 8px;
+    left: 8px;
+    right: 152px;
   }
 
   .cam-row {
@@ -1870,7 +2314,7 @@ function togglePlay() {
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
-    gap: 5px;
+    gap: 6px;
     pointer-events: auto;
   }
 
@@ -1880,47 +2324,64 @@ function togglePlay() {
 
   .cam-bar {
     flex-shrink: 0;
-    padding: 2px 3px;
+    padding: 3px 4px;
     gap: 2px;
   }
 
   .cam-bar button {
-    font-size: 10.5px;
-    padding: 3px 6px;
+    font-size: 11px;
+    padding: 4px 7px;
     white-space: nowrap;
+  }
+
+  .mobile-util-bar {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    z-index: 5;
+    display: inline-flex;
+    padding: 3px 4px;
+    gap: 2px;
+  }
+
+  .mobile-util-bar .support-mini {
+    background: rgba(245, 158, 11, 0.22);
+    color: #fef3c7;
   }
 
   .mode-label {
     display: none;
   }
 
-  .viewport-hint,
-  .overlay-top-right {
-    display: none;
-  }
-
   .overlay-bottom-left {
-    bottom: 6px;
-    left: 6px;
+    bottom: 8px;
+    left: 8px;
     gap: 5px;
   }
 
-  .phase-pill,
+  .phase-pill {
+    padding: 3px 8px;
+    font-size: 10.5px;
+    max-width: 55vw;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .time-pill {
-    padding: 2px 7px;
-    font-size: 10px;
+    display: none;
   }
 
   .overlay-bottom-right {
     position: absolute;
-    bottom: 6px;
-    right: 6px;
+    bottom: 8px;
+    right: 8px;
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 3px 8px;
+    padding: 4px 9px;
     border-radius: 99px;
-    font-size: 10.5px;
+    font-size: 11px;
     font-weight: 600;
     pointer-events: none;
     backdrop-filter: blur(8px);
@@ -1928,213 +2389,41 @@ function togglePlay() {
   }
 
   .overlay-bottom-right.badge-in {
-    background: rgba(22, 163, 74, 0.85);
-    border-color: rgba(74, 222, 128, 0.7);
+    background: rgba(22, 163, 74, 0.88);
+    border-color: rgba(74, 222, 128, 0.75);
     color: #f0fdf4;
   }
 
   .overlay-bottom-right.badge-out {
-    background: rgba(220, 38, 38, 0.85);
-    border-color: rgba(248, 113, 113, 0.7);
+    background: rgba(220, 38, 38, 0.88);
+    border-color: rgba(248, 113, 113, 0.75);
     color: #fef2f2;
   }
 
-  /* Compact 2-row Timeline */
-  .timeline-bar {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 4px;
-    padding: 5px 8px 6px;
-  }
-
-  .scrubber-wrap {
-    order: -1;
-    padding-bottom: 10px;
-  }
-
-  .timeline-scrubber {
-    min-height: 22px !important;
-  }
-
-  .markers-track {
-    height: 10px;
-  }
-
-  .marker-chip {
-    font-size: 9px;
-  }
-
-  .timeline-controls {
-    justify-content: space-between;
-    gap: 5px;
-  }
-
-  .play-btn {
-    width: 30px;
-    height: 30px;
-    flex-shrink: 0;
-  }
-
-  .icon-btn {
-    width: 28px;
-    height: 28px;
-    flex-shrink: 0;
-  }
-
-  .speed-group {
-    flex: 1;
-    display: flex;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-
-  .speed-group::-webkit-scrollbar {
-    display: none;
-  }
-
-  .speed-btn {
-    flex: 1 0 auto;
-    padding: 4px 6px;
-    font-size: 10.5px;
-  }
-
-  /* Compact 1-row horizontal swipeable serves strip */
-  .serves-strip {
-    padding: 5px 8px 6px;
-  }
-
-  .serves-head {
-    display: none;
-  }
-
-  .mobile-random-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    border-color: rgba(56, 189, 248, 0.4);
-    background: rgba(56, 189, 248, 0.12);
-    color: #bae6fd;
-  }
-
-  .serves-list {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-    gap: 5px;
-  }
-
-  .serves-list::-webkit-scrollbar {
-    display: none;
-  }
-
-  .serve-pill {
-    flex: 0 0 auto;
-    padding: 5px 10px;
-    font-size: 11.5px;
-    white-space: nowrap;
-  }
-
-  /* Bottom scrollable tabbed sidebar — now gets ~45-50% of screen height */
-  .sidebar {
-    flex: 1;
-    min-height: 0;
-    border-right: none;
-    border-top: none;
-    padding: 6px 8px calc(16px + env(safe-area-inset-bottom, 0px));
-    gap: 6px;
-    overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
-  }
-
-  .mobile-tab-bar {
-    position: sticky;
-    top: -6px;
-    z-index: 10;
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 4px;
-    padding: 3px;
-    margin: -2px 0 2px;
-    background: rgba(15, 22, 36, 0.96);
-    backdrop-filter: blur(8px);
-    border: 1px solid var(--border);
-    border-radius: 9px;
-  }
-
-  .mobile-tab-btn {
-    border: none;
-    background: transparent;
-    color: var(--text-muted);
-    font-size: 11.5px;
-    font-weight: 500;
-    padding: 6px 4px;
-    border-radius: 6px;
-    white-space: nowrap;
-    transition: all 0.14s;
-  }
-
-  .mobile-tab-btn.active {
-    background: rgba(56, 189, 248, 0.2);
+  .overlay-bottom-right.badge-quiz {
+    background: rgba(14, 116, 144, 0.9);
+    border-color: rgba(56, 189, 248, 0.75);
     color: #e0f2fe;
-    font-weight: 600;
-  }
-
-  .mobile-hidden {
-    display: none !important;
-  }
-
-  .outcome-panel {
-    min-height: auto;
-    padding: 9px 11px;
-  }
-
-  .outcome-header {
-    font-size: 13px;
-  }
-
-  .outcome-text {
-    font-size: 12px;
-  }
-
-  .panel {
-    padding: 9px 10px;
-  }
-
-  .panel-head {
-    margin-bottom: 7px;
-  }
-
-  .slider-group {
-    margin-bottom: 8px;
-  }
-
-  .stroke-presets {
-    margin-bottom: 8px;
-  }
-
-  .stroke-btn {
-    font-size: 11px;
-    padding: 6px 4px;
-  }
-
-  .rubber-grid {
-    grid-template-columns: repeat(2, 1fr);
   }
 }
 
-@media (max-width: 520px) {
-  .time-pill {
-    display: none;
+/* Landscape mobile: side-by-side split so phone users can flip horizontally too */
+@media (max-width: 900px) and (orientation: landscape) and (max-height: 520px) {
+  .stage-column {
+    flex-direction: row;
   }
 
-  .marker-label {
-    display: none;
+  .viewport-wrapper {
+    flex: 1 1 56%;
+    height: 100%;
+    max-height: none;
+    min-height: 0;
   }
 
-  .marker-dot {
-    width: 7px;
-    height: 7px;
+  .mobile-only-dock {
+    flex: 0 0 44%;
+    height: 100%;
+    border-left: 1px solid var(--border);
   }
 }
 </style>
