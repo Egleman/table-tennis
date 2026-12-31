@@ -19,7 +19,10 @@ export interface RubberSpec {
   tangentialRestitution: number;
 }
 
+export type SpinLevel = 'soft' | 'normal' | 'strong';
+
 export interface ServePreset {
+  spinLevel?: SpinLevel;
   id: string;
   name: string;
   category: 'basic' | 'combined' | 'advanced';
@@ -101,7 +104,7 @@ export interface SimulationResult {
     velAfter: Vec3;
     spinAfter: Vec3;
     racketNormal: Vec3;
-    spinDeflection: Vec3; // Approximate deflection caused by incoming spin
+    spinDeflection: Vec3; // Velocity change relative to the same contact without incoming spin
   } | null;
   outcome: ReturnOutcome;
   landingPos: Vec3 | null;

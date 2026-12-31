@@ -20,6 +20,8 @@ import {
   MessageSquarePlus,
   HelpCircle,
 } from 'lucide-vue-next';
+import SpinReview from './components/SpinReview.vue';
+import type { SpinLevel } from './physics/types';
 import ContactDiagram from './components/ContactDiagram.vue';
 import MobileBottomPanel from './components/MobileBottomPanel.vue';
 import SupportModal from './components/SupportModal.vue';
@@ -35,7 +37,7 @@ import {
 } from './i18n/translations';
 import { buildShareUrl, readStateFromUrl } from './composables/useUrlShare';
 import { MAKE_SPIN_PRESETS } from './physics/makeSpin';
-import { RUBBER_LIST, RUBBERS, SERVE_PRESETS } from './physics/serves';
+import { RUBBER_LIST, RUBBERS, SERVE_PRESETS, withSpinLevel } from './physics/serves';
 import {
   computeTrajectoryFan,
   findOptimalAngles,
@@ -150,6 +152,7 @@ const makeSpin = reactive<MakeSpinConfig>({
 
 // Hydrate initial state from shared URL parameters (if present)
 const initialUrl = readStateFromUrl();
+const spinLevel = ref<SpinLevel>(initialUrl.spinLevel ?? 'normal');
 if (initialUrl.lang) lang.value = initialUrl.lang;
 if (initialUrl.level) skillLevel.value = initialUrl.level;
 if (initialUrl.mode) appMode.value = initialUrl.mode;
@@ -198,6 +201,7 @@ const currentShareUrl = computed(() =>
     mode: appMode.value,
     level: skillLevel.value,
     serveId: selectedServeId.value,
+    spinLevel: spinLevel.value,
     makeSpinId: selectedMakeSpinId.value,
     receiver,
     makeSpin,
@@ -313,7 +317,10 @@ const speedOptions = [
 
 // Computed serve & physics simulation
 const currentServe = computed<ServePreset>(
-  () => SERVE_PRESETS.find((s) => s.id === selectedServeId.value) ?? SERVE_PRESETS[0]
+  () => withSpinLevel(
+    SERVE_PRESETS.find((s) => s.id === selectedServeId.value) ?? SERVE_PRESETS[0],
+    spinLevel.value
+  )
 );
 
 const currentMakeSpinPreset = computed<MakeSpinPreset>(
@@ -1253,6 +1260,14 @@ function togglePlay() {
             <div class="legend-item"><i class="dot green"></i> {{ t.legendServe }}</div>
             <div class="legend-item"><i class="dot amber"></i> {{ t.legendReturn }}</div>
           </div>
+
+          <SpinReview
+            v-if="!isMakeSpinMode && !quizHideReturn && simResult.contact"
+            :serve="currentServe" :sim="simResult" :receiver="receiver" :lang="lang"
+            v-model:level="spinLevel" v-model:yaw="receiver.yawDeg"
+            @inspect="jumpToTime(simResult.events.contactTime ?? 0)"
+            @replay="currentTime = 0; isPlaying = true"
+          />
 
           <!-- Bottom-Left Live Phase Pill -->
           <div class="overlay-bottom-left">

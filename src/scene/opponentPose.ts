@@ -1,8 +1,16 @@
+import { Vector3, type Quaternion } from 'three';
+import { WINDUP, FOLLOW_THROUGH } from './serveMotion';
+import { strike, surfaceVelocity } from './strike';
+import { SERVE_TOSS_DURATION } from '../physics/impact';
 import { BALL_RADIUS, TABLE_HALF_LENGTH, TABLE_HALF_WIDTH } from '../physics/serves';
-import { getRacketNormal, SERVE_TOSS_DURATION } from '../physics/simulation';
+import { getRacketNormal, MAKE_SPIN_TOSS_DURATION } from '../physics/simulation';
 import type { MakeSpinConfig, ServePreset, Vec3 } from '../physics/types';
 
 export interface ServerArmPose {
+  // World rotations for the far-side character. The near-side arm has no skeleton.
+  upperQ?: Quaternion;
+  foreQ?: Quaternion;
+  handQ?: Quaternion;
   /** Exact center of the red racket blade */
   racketCenter: Vec3;
   /** Unit normal of the red racket face */
@@ -19,7 +27,7 @@ export interface ServerArmPose {
   contactPoint: Vec3;
   /** Unit tangent direction showing how the rubber brushes the ball at contact */
   brushDir: Vec3;
-  /** Full smooth circular white swing arc curve (48 points) */
+  /** Blade path from windup through follow-through */
   fullSwingArc: Vec3[];
   /** Current normalized progress along the swing arc (0..1, 0.5 = exact ball contact) */
   swingProgress: number;
@@ -123,89 +131,6 @@ function computeInwardDir(tangent: Vec3, pivotHint: Vec3): Vec3 {
   return normalize3(ortho);
 }
 
-function normalFromPitchYawFar(pitchDeg: number, yawDeg: number): Vec3 {
-  const pr = (pitchDeg * Math.PI) / 180;
-  const yr = (yawDeg * Math.PI) / 180;
-  return normalize3({
-    x: Math.cos(pr) * Math.sin(yr),
-    y: Math.sin(pr),
-    z: Math.cos(pr) * Math.cos(yr),
-  });
-}
-
-function getOpponentServeStyle(serve: ServePreset): {
-  brushDir: Vec3;
-  pivotHint: Vec3;
-  handleHint: Vec3;
-  arcRad: number;
-  maxTheta: number;
-} {
-  switch (serve.id) {
-    case 'backspin':
-      return {
-        brushDir: normalize3({ x: 0.06, y: -0.56, z: 0.82 }),
-        pivotHint: { x: -0.45, y: 0.65, z: -0.60 },
-        handleHint: { x: -0.85, y: -0.15, z: -0.45 },
-        arcRad: 0.36,
-        maxTheta: 1.0,
-      };
-    case 'topspin':
-      return {
-        brushDir: normalize3({ x: 0.06, y: 0.60, z: 0.79 }),
-        pivotHint: { x: -0.45, y: -0.58, z: -0.68 },
-        handleHint: { x: -0.85, y: -0.20, z: -0.45 },
-        arcRad: 0.36,
-        maxTheta: 1.0,
-      };
-    case 'nospin':
-      return {
-        brushDir: normalize3({ x: 0.04, y: -0.05, z: 0.99 }),
-        pivotHint: { x: -0.78, y: 0.12, z: -0.60 },
-        handleHint: { x: -0.88, y: -0.15, z: -0.42 },
-        arcRad: 0.44,
-        maxTheta: 0.65,
-      };
-    case 'pendulum_left':
-    case 'side_back':
-    case 'side_top':
-      return {
-        brushDir: normalize3({
-          x: -0.80,
-          y: serve.id === 'side_back' ? -0.38 : serve.id === 'side_top' ? 0.38 : 0.04,
-          z: 0.52,
-        }),
-        pivotHint: { x: -0.40, y: 0.45, z: -0.80 },
-        // Authentic Pendulum grip: handle points UP-RIGHT so paddle hangs downward like a pendulum!
-        handleHint: { x: -0.45, y: 0.82, z: -0.35 },
-        arcRad: 0.34,
-        maxTheta: 1.12,
-      };
-    case 'reverse_pendulum':
-    case 'tomahawk':
-    case 'shovel':
-      return {
-        brushDir: normalize3({
-          x: 0.74,
-          y: serve.id === 'tomahawk' ? -0.48 : serve.id === 'shovel' ? 0.42 : 0.04,
-          z: 0.50,
-        }),
-        pivotHint: { x: -0.45, y: serve.id === 'shovel' ? -0.25 : 0.42, z: -0.78 },
-        handleHint: { x: -0.65, y: serve.id === 'tomahawk' ? 0.65 : -0.25, z: -0.40 },
-        arcRad: 0.35,
-        maxTheta: 1.10,
-      };
-    case 'corkscrew':
-    default:
-      return {
-        brushDir: normalize3({ x: -0.78, y: 0.22, z: 0.58 }),
-        pivotHint: { x: -0.45, y: 0.35, z: -0.82 },
-        handleHint: { x: -0.72, y: 0.45, z: -0.50 },
-        arcRad: 0.34,
-        maxTheta: 1.08,
-      };
-  }
-}
-
 /**
  * Build a rigid, singularity-free forearm + hand + racket pose along a circular arc.
  * Because the ENTIRE (normal, handleDir, forearmDir) frame is defined cleanly at contact (θ = 0)
@@ -222,7 +147,7 @@ function buildRigidSwingPose(
   maxTheta: number,
   t: number
 ): ServerArmPose {
-  const hitT = SERVE_TOSS_DURATION;
+  const hitT = MAKE_SPIN_TOSS_DURATION;
   const inwardDir = computeInwardDir(brushDir, pivotHint);
   const rotAxis = normalize3(cross3(inwardDir, brushDir));
 
@@ -243,7 +168,7 @@ function buildRigidSwingPose(
   });
 
   // Real athletic serve stroke timing: ~0.16s from backswing to contact (racket speed ~4-5 m/s matching ball!)
-  const followTheta = maxTheta * 0.55;
+  const followTheta = maxTheta * 0.42;
   const halfSwingDur = 0.16;
   const rawU = clamp01((t - (hitT - halfSwingDur)) / (2 * halfSwingDur));
   const u = rawU - Math.sin(rawU * Math.PI * 2) / (Math.PI * 4.5);
@@ -306,23 +231,24 @@ function buildRigidSwingPose(
   };
 }
 
-/**
- * Smooth circular anatomical swing for the OPPONENT (far side, z < 0) in Receive/Training mode.
- */
-export function computeServerArmPose(serve: ServePreset, t: number): ServerArmPose {
-  const style = getOpponentServeStyle(serve);
-  const contactNormal = normalFromPitchYawFar(serve.serverRacketPitch, serve.serverRacketYaw);
-  return buildRigidSwingPose(
-    serve.startPos,
-    contactNormal,
-    style.brushDir,
-    style.pivotHint,
-    style.handleHint,
-    { x: -0.3, y: 0.15, z: -0.9 },
-    style.arcRad,
-    style.maxTheta,
-    t
-  );
+const guides = new Map<string, { points: Vector3[]; brushDir: Vector3 }>();
+
+export function computeServerArmPose(serve: ServePreset, t: number) {
+  const id = serve.id;
+  const key = id + (serve.spinLevel ?? 'normal');
+  let guide = guides.get(key);
+  if (!guide) {
+    const points = Array.from({ length: 49 }, (_, i) => {
+      const dt = (i - 24) / 24 * (i < 24 ? WINDUP : FOLLOW_THROUGH);
+      return strike(id, SERVE_TOSS_DURATION + dt, false, serve.spinLevel).racketCenter;
+    });
+    guide = { points, brushDir: surfaceVelocity(id, false, serve.spinLevel).normalize() };
+    guides.set(key, guide);
+  }
+  return {
+    ...strike(id,t,false,serve.spinLevel), contactPoint: serve.startPos, brushDir: guide.brushDir,
+    fullSwingArc: guide.points,
+  };
 }
 
 /**

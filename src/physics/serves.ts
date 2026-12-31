@@ -1,60 +1,8 @@
-import type { RubberSpec, RubberType, ServePreset } from './types';
+import type { ServePreset, SpinLevel } from './types';
+import { launch } from '../scene/strike';
+export * from './impact';
 
-export const TABLE_LENGTH = 2.74;
-export const TABLE_HALF_LENGTH = TABLE_LENGTH / 2; // 1.37 m
-export const TABLE_WIDTH = 1.525;
-export const TABLE_HALF_WIDTH = TABLE_WIDTH / 2; // 0.7625 m
-export const NET_HEIGHT = 0.1525;
-export const NET_OVERHANG = 0.1525;
-export const BALL_RADIUS = 0.02; // 40 mm diameter
-
-export const RUBBERS: Record<RubberType, RubberSpec> = {
-  inverted: {
-    id: 'inverted',
-    name: 'Гладкая накладка',
-    shortName: 'Гладкая',
-    description: 'Высокое трение (μ=1.15) и упругая губка (e_t=0.42). Сильно цепляет чужое вращение и мощно перекручивает.',
-    restitution: 0.88,
-    friction: 1.15,
-    tangentialRestitution: 0.42,
-  },
-  short_pips: {
-    id: 'short_pips',
-    name: 'Короткие шипы',
-    shortName: 'Кор. шипы',
-    description: 'Умеренное трение (μ=0.50, e_n=0.85). Меньше реагируют на чужое вращение, удобны для плоской игры и жёсткого блока.',
-    restitution: 0.85,
-    friction: 0.50,
-    tangentialRestitution: 0.10,
-  },
-  long_pips: {
-    id: 'long_pips',
-    name: 'Длинные шипы',
-    shortName: 'Дл. шипы',
-    description: 'Шипы сгибаются при контакте (μ_eff=0.12, e_n=0.70): мяч проскальзывает и сохраняет вектор вращения в пространстве — мощный реверс спина.',
-    restitution: 0.70,
-    friction: 0.12,
-    tangentialRestitution: 0.0,
-  },
-  antispin: {
-    id: 'antispin',
-    name: 'Антиспин',
-    shortName: 'Антиспин',
-    description: 'Скользкий топшит (μ_eff=0.18) и мягкая гасящая губка (e_n=0.55): гасит скорость и вращение, возвращая короткий «пустой» мяч или мягкий реверс.',
-    restitution: 0.55,
-    friction: 0.18,
-    tangentialRestitution: 0.0,
-  },
-};
-
-export const RUBBER_LIST: RubberSpec[] = [
-  RUBBERS.inverted,
-  RUBBERS.short_pips,
-  RUBBERS.long_pips,
-  RUBBERS.antispin,
-];
-
-export const SERVE_PRESETS: ServePreset[] = [
+const descriptions: Omit<ServePreset, 'startPos' | 'startVel' | 'startSpin' | 'serverRacketPitch' | 'serverRacketYaw'>[] = [
   {
     id: 'backspin',
     name: 'Нижнее (Подрезка)',
@@ -63,11 +11,6 @@ export const SERVE_PRESETS: ServePreset[] = [
     description: 'Сильное нижнее вращение. Мяч «плывёт» в воздухе, замедляется после отскока и резко ныряет вниз в сетку при контакте с ракеткой.',
     howToRead: 'Ракетка соперника проходит под мячом вперёд-вниз, открытой стороной вверх.',
     returnTip: 'Откройте ракетку вверх (+20°…+35°), чтобы мяч не свалился в сетку.',
-    startPos: { x: -0.22, y: 0.34, z: -1.34 },
-    startVel: { x: 0.20, y: -2.75, z: 4.55 },
-    startSpin: { x: -340, y: 0, z: 0 },
-    serverRacketPitch: 42,
-    serverRacketYaw: 0,
     contactZ: 1.18,
   },
   {
@@ -78,11 +21,6 @@ export const SERVE_PRESETS: ServePreset[] = [
     description: 'Быстрая подача с верхним вращением. Мяч резко ныряет на стол и выпрыгивает вверх при касании вертикальной ракетки.',
     howToRead: 'Ракетка соперника закрыта и чиркает по верхней части мяча вперёд-вверх.',
     returnTip: 'Закройте ракетку вперёд (-12°…-25°), иначе мяч улетит высоко за стол.',
-    startPos: { x: -0.20, y: 0.34, z: -1.34 },
-    startVel: { x: 0.22, y: -2.92, z: 5.05 },
-    startSpin: { x: 265, y: 0, z: 0 },
-    serverRacketPitch: -32,
-    serverRacketYaw: 0,
     contactZ: 1.24,
   },
   {
@@ -93,41 +31,26 @@ export const SERVE_PRESETS: ServePreset[] = [
     description: 'Коварная «пустая» подача без вращения. Часто маскируется под нижнюю, чтобы соперник завысил мяч.',
     howToRead: 'Мяч бьётся ближе к центру или ручке ракетки без резкого чиркающего движения.',
     returnTip: 'Держите ракетку почти вертикально (0°…+8°) — не открывайте как против подрезки.',
-    startPos: { x: -0.15, y: 0.34, z: -1.34 },
-    startVel: { x: 0.20, y: -2.95, z: 5.25 },
-    startSpin: { x: 0, y: 0, z: 0 },
-    serverRacketPitch: 5,
-    serverRacketYaw: 0,
     contactZ: 1.26,
   },
   {
     id: 'pendulum_left',
-    name: 'Маятник (Боковое левое)',
+    name: 'Маятник (Боковое)',
     category: 'basic',
-    shortTag: 'Бок. лев.',
-    description: 'Классическая подача «маятник». В полёте дуга уходит вправо, а при касании ракетки мяч резко отскакивает влево.',
-    howToRead: 'Ракетка соперника движется справа налево (с вашей точки зрения) по задней части мяча.',
-    returnTip: 'Поверните ракетку вправо (+16°…+28°), чтобы компенсировать отскок влево.',
-    startPos: { x: -0.42, y: 0.34, z: -1.34 },
-    startVel: { x: -0.32, y: -2.85, z: 5.05 },
-    startSpin: { x: 0, y: 410, z: 0 },
-    serverRacketPitch: 6,
-    serverRacketYaw: -38,
+    shortTag: 'Маятник',
+    description: 'Классическая подача «маятник» правши. В полёте дуга уходит влево, а при касании вашей ракетки мяч резко отскакивает вправо.',
+    howToRead: 'Ракетка соперника движется как маятник слева направо (с вашей точки зрения) по задней части мяча.',
+    returnTip: 'Поверните ракетку влево (-16°…-28°), чтобы компенсировать отскок вправо.',
     contactZ: 1.22,
   },
   {
     id: 'reverse_pendulum',
-    name: 'Обратный маятник (Бок. правое)',
+    name: 'Обратный маятник',
     category: 'basic',
-    shortTag: 'Бок. прав.',
-    description: 'В полёте мяч закручивается влево, а от вашей ракетки стремительно улетает вправо.',
-    howToRead: 'Ракетка соперника движется слева направо (с вашей точки зрения), кисть выворачивается наружу.',
-    returnTip: 'Поверните ракетку влево (-16°…-28°), направляя мяч обратно в центр стола.',
-    startPos: { x: 0.42, y: 0.34, z: -1.34 },
-    startVel: { x: 0.32, y: -2.85, z: 5.05 },
-    startSpin: { x: 0, y: -410, z: 0 },
-    serverRacketPitch: 6,
-    serverRacketYaw: 38,
+    shortTag: 'Обр. маятник',
+    description: 'Обратное боковое вращение: в полёте мяч закручивается вправо, а от вашей ракетки стремительно улетает влево.',
+    howToRead: 'Соперник выворачивает кисть наружу и хлёстко проводит ракеткой справа налево (с вашей точки зрения).',
+    returnTip: 'Поверните ракетку вправо (+16°…+28°), направляя мяч обратно в центр стола.',
     contactZ: 1.22,
   },
   {
@@ -135,14 +58,9 @@ export const SERVE_PRESETS: ServePreset[] = [
     name: 'Нижне-боковое (Маятник)',
     category: 'combined',
     shortTag: 'Нижн.+Бок.',
-    description: 'Самая частая турнирная подача. Мяч одновременно валится вниз в сетку и отлетает влево.',
-    howToRead: 'Движение «маятник» с подсечкой под нижнюю четверть мяча.',
-    returnTip: 'И откройте ракетку вверх (+20°…+32°), и поверните её вправо (+14°…+24°).',
-    startPos: { x: -0.40, y: 0.34, z: -1.34 },
-    startVel: { x: -0.30, y: -2.68, z: 5.20 },
-    startSpin: { x: -165, y: 350, z: 0 },
-    serverRacketPitch: 36,
-    serverRacketYaw: -34,
+    description: 'Самая частая турнирная подача правши. Мяч одновременно валится вниз в сетку и отлетает вправо.',
+    howToRead: 'Движение «маятник» слева направо с подсечкой под нижнюю четверть мяча.',
+    returnTip: 'И откройте ракетку вверх (+20°…+32°), и поверните её влево (-14°…-24°).',
     contactZ: 1.18,
   },
   {
@@ -150,44 +68,29 @@ export const SERVE_PRESETS: ServePreset[] = [
     name: 'Верхне-боковое (Быстрый маятник)',
     category: 'combined',
     shortTag: 'Верх.+Бок.',
-    description: 'Коварная быстрая подача: мяч выпрыгивает вверх и улетает влево за пределы стола.',
-    howToRead: 'Ракетка соперника в момент касания идёт не вниз, а вверх-вбок по боковой грани мяча.',
-    returnTip: 'Закройте ракетку (-10°…-22°) и поверните её вправо (+14°…+24°).',
-    startPos: { x: -0.40, y: 0.34, z: -1.34 },
-    startVel: { x: -0.28, y: -2.85, z: 4.95 },
-    startSpin: { x: 215, y: 355, z: 0 },
-    serverRacketPitch: -26,
-    serverRacketYaw: -34,
+    description: 'Коварная быстрая подача: мяч выпрыгивает вверх и улетает вправо за пределы стола.',
+    howToRead: 'Ракетка соперника в момент касания идёт слева направо и резко вверх по боковой грани мяча.',
+    returnTip: 'Закройте ракетку (-10°…-22°) и поверните её влево (-14°…-24°).',
     contactZ: 1.24,
   },
   {
     id: 'tomahawk',
-    name: 'Томагавк (Нижн. + прав. бок.)',
+    name: 'Топорик (Нижн. + бок.)',
     category: 'combined',
-    shortTag: 'Томагавк',
-    description: 'Подача сверху-сбоку. Мяч валится вниз в сетку и одновременно отскакивает вправо.',
-    howToRead: 'Ракетка рубит сбоку-вниз, как топор («томагавк»).',
-    returnTip: 'Откройте ракетку вверх (+20°…+32°) и поверните её влево (-14°…-24°).',
-    startPos: { x: 0.40, y: 0.35, z: -1.34 },
-    startVel: { x: 0.30, y: -2.72, z: 5.25 },
-    startSpin: { x: -165, y: -350, z: 0 },
-    serverRacketPitch: 34,
-    serverRacketYaw: 34,
+    shortTag: 'Топорик',
+    description: 'Подача сверху-сбоку как топориком. Мяч валится вниз в сетку и одновременно отскакивает влево.',
+    howToRead: 'Ракетка стартует высоко у головы и рубит сверху-вниз по диагонали.',
+    returnTip: 'Откройте ракетку вверх (+20°…+32°) и поверните её вправо (+14°…+24°).',
     contactZ: 1.18,
   },
   {
     id: 'shovel',
-    name: '«Лопата» / Веер (Верх. + прав. бок.)',
+    name: '«Лопата» / Веер (Нижн. + бок.)',
     category: 'advanced',
-    shortTag: 'Лопата',
-    description: 'Мощная длинная подача с верхним и правым боковым вращением — мяч летит высоко и уходит вправо.',
-    howToRead: 'Ракетка движется под мячом, но в последний момент подкручивает вверх и вбок.',
-    returnTip: 'Закройте угол (-10°…-22°) и направьте ракетку влево (-14°…-24°).',
-    startPos: { x: 0.40, y: 0.34, z: -1.34 },
-    startVel: { x: 0.28, y: -2.85, z: 4.95 },
-    startSpin: { x: 210, y: -355, z: 0 },
-    serverRacketPitch: -24,
-    serverRacketYaw: 36,
+    shortTag: 'Веер',
+    description: 'Эффектная подача «веер» с дугой как радуга и уходом вниз: мяч получает сильное нижне-боковое вращение, валится в сетку и уходит вправо.',
+    howToRead: 'Ракетка поднимается по дуге «радугой» вверх, в верхней точке касается мяча и резко уходит вниз.',
+    returnTip: 'Откройте ракетку вверх (+16°…+28°) и поверните её влево (-10°…-20°).',
     contactZ: 1.24,
   },
   {
@@ -195,14 +98,16 @@ export const SERVE_PRESETS: ServePreset[] = [
     name: 'Винтовая (Corkscrew)',
     category: 'advanced',
     shortTag: 'Винтовая',
-    description: 'Вращение вокруг оси полёта: в воздухе мяч летит почти прямо, но после отскока от стола резко прыгает вбок!',
-    howToRead: 'Ракетка резко режет поперёк траектории полёта в момент удара.',
-    returnTip: 'Следите за точкой отскока от стола — мяч резко сместится влево, подстройте угол по горизонтали.',
-    startPos: { x: 0.22, y: 0.34, z: -1.34 },
-    startVel: { x: 0.05, y: -2.70, z: 4.75 },
-    startSpin: { x: -60, y: 80, z: 300 },
-    serverRacketPitch: 12,
-    serverRacketYaw: -22,
+    description: 'К нижнему и боковому вращению добавляется винтовое. При отскоке оно смещает мяч вбок.',
+    howToRead: 'Игрок заводит открытую ракетку под мяч и подхватывает его внутренней стороной движением вперёд, вбок и вверх.',
+    returnTip: 'Следите за направлением мяча после отскока и подстройте угол по горизонтали.',
     contactZ: 1.26,
   },
 ];
+
+export const SERVE_PRESETS: ServePreset[] = descriptions.map(s => ({ ...s, ...launch(s.id) }));
+
+export function withSpinLevel(serve: ServePreset, level: SpinLevel): ServePreset {
+  if (serve.id === 'nospin' || level === 'normal') return serve;
+  return { ...serve, spinLevel: level, ...launch(serve.id, false, level) };
+}

@@ -5,7 +5,9 @@ import {
   RUBBERS,
   TABLE_HALF_LENGTH,
   TABLE_HALF_WIDTH,
-} from './serves';
+  GRAVITY, SERVE_TOSS_DURATION, resolveHollowSphereImpact, racketImpact,
+} from './impact';
+export { SERVE_TOSS_DURATION };
 import type {
   FanTrajectory,
   MakeSpinConfig,
@@ -18,30 +20,12 @@ import type {
   Vec3,
 } from './types';
 
-// --- Peer-Reviewed ITTF 40+ Poly Ball Physical Constants ---
-const GRAVITY = 9.81;                       // m/s^2
-const AIR_DENSITY = 1.204;                  // kg/m^3 (20 °C, 1 atm)
-const BALL_MASS = 0.0027;                   // kg (2.7 g ITTF 40+ ball)
-const BALL_DIAMETER = BALL_RADIUS * 2;      // 0.04 m
-const BALL_AREA = Math.PI * BALL_RADIUS * BALL_RADIUS; // 1.2566e-3 m^2
-const CD_DRAG = 0.47;                       // sub-critical sphere drag coeff (Re ~ 1.5e4..4e4)
-const CM_MAGNUS = 0.24;                     // Magnus lift coeff (measured 0.1..0.4 for 40mm poly ball)
-const SPIN_AIR_DECAY = 0.14;                // viscous spin decay in air (1/s)
-
-// Derived exact aerodynamic acceleration factors:
-// a_drag = -0.5 * (rho * A * C_d / m) * |v| * v
-const DRAG_FACTOR = (0.5 * AIR_DENSITY * BALL_AREA * CD_DRAG) / BALL_MASS;
-// a_magnus = 0.5 * (rho * A * D * C_m / m) * (ω × v)
-const MAGNUS_FACTOR = (0.5 * AIR_DENSITY * BALL_AREA * BALL_DIAMETER * CM_MAGNUS) / BALL_MASS;
-
-// Standard ITTF rigid table surface constants:
-const TABLE_RESTITUTION = 0.89;             // normal COR e_n
-const TABLE_FRICTION = 0.24;                // Coulomb friction μ (measured 0.20..0.30)
-const TABLE_TANGENTIAL_COR = 0.0;           // rigid tabletop (no shear rebound)
-
-// Hollow thin spherical shell inertia factor: I = (2/3) m R^2 => alpha = 2/3, 1/(1 + 1/alpha) = 2/5
-const HOLLOW_SPHERE_ALPHA = 2 / 3;
-const GRIP_IMPULSE_RATIO = HOLLOW_SPHERE_ALPHA / (1 + HOLLOW_SPHERE_ALPHA); // 2/5 = 0.40
+// TT3D (CVPRW 2025), §5.1, eq. 6. SI force coefficients divided by
+// mass. Drag opposes flight, while the lift is perpendicular to velocity.
+const BALL_MASS = .0027;
+const DRAG_FACTOR = 3.8e-4 / BALL_MASS;
+const MAGNUS_FACTOR = 4.86e-6 / BALL_MASS;
+const SPIN_AIR_DECAY = .14;
 
 const DEG2RAD = Math.PI / 180;
 
@@ -102,11 +86,13 @@ function computeAirAcc(vel: Vec3, spin: Vec3): Vec3 {
 function stepAir(pos: Vec3, vel: Vec3, spin: Vec3, dt: number): { pos: Vec3; vel: Vec3; spin: Vec3 } {
   const a1 = computeAirAcc(vel, spin);
   const v2 = add(vel, scale(a1, 0.5 * dt));
-  const a2 = computeAirAcc(v2, spin);
+  const halfSpin = scale(spin, Math.exp(-SPIN_AIR_DECAY * dt / 2));
+  const a2 = computeAirAcc(v2, halfSpin);
   const v3 = add(vel, scale(a2, 0.5 * dt));
-  const a3 = computeAirAcc(v3, spin);
+  const a3 = computeAirAcc(v3, halfSpin);
   const v4 = add(vel, scale(a3, dt));
-  const a4 = computeAirAcc(v4, spin);
+  const nextSpin = scale(spin, Math.exp(-SPIN_AIR_DECAY * dt));
+  const a4 = computeAirAcc(v4, nextSpin);
 
   const nextVel: Vec3 = {
     x: vel.x + (dt / 6) * (a1.x + 2 * a2.x + 2 * a3.x + a4.x),
@@ -118,87 +104,47 @@ function stepAir(pos: Vec3, vel: Vec3, spin: Vec3, dt: number): { pos: Vec3; vel
     y: pos.y + (dt / 6) * (vel.y + 2 * v2.y + 2 * v3.y + v4.y),
     z: pos.z + (dt / 6) * (vel.z + 2 * v2.z + 2 * v3.z + v4.z),
   };
-  const decay = Math.exp(-SPIN_AIR_DECAY * dt);
-  const nextSpin = scale(spin, decay);
+
   return { pos: nextPos, vel: nextVel, spin: nextSpin };
 }
 
-/**
- * Exact rigid-body oblique impact model for a hollow thin spherical shell (I = 2/3 m R^2)
- * with Coulomb sliding friction (μ), normal COR (e_n), and tangential shear elasticity (e_t)
- * (Rod Cross / ITTF oblique impact framework).
- *
- * Used identically for BOTH table bounce and racket contact!
- */
-function resolveHollowSphereImpact(
-  vel: Vec3,
-  spin: Vec3,
-  normal: Vec3,
-  surfaceVel: Vec3,
-  en: number,
-  mu: number,
-  et: number
-): { velAfter: Vec3; spinAfter: Vec3; spinImpulse: Vec3 } {
-  const vRel = sub(vel, surfaceVel);
-  const vn = dot(vRel, normal);
-  if (vn >= 0) {
-    return { velAfter: { ...vel }, spinAfter: { ...spin }, spinImpulse: { x: 0, y: 0, z: 0 } };
-  }
-
-  // Normal impulse per unit mass: j_n = -(1 + e_n) * v_n > 0
-  const jn = -(1 + en) * vn;
-
-  // Contact point relative to ball center: r_c = -R * n
-  const rContact = scale(normal, -BALL_RADIUS);
-
-  // Tangential slip velocity at contact patch: v_slip = v_t + (ω × r_c)
-  const vTangential = sub(vRel, scale(normal, vn));
-  const vSpinSurface = cross(spin, rContact);
-  const vSlip = add(vTangential, vSpinSurface);
-  const slipMag = len(vSlip);
-
-  // Slip-to-grip boundary: j_t_grip = (2/5)*(1 + e_t)*|v_slip|, bounded by Coulomb μ * j_n
-  let jtVec: Vec3 = { x: 0, y: 0, z: 0 };
-  if (slipMag > 1e-6) {
-    const jtGrip = GRIP_IMPULSE_RATIO * (1 + et) * slipMag;
-    const jtMax = mu * jn;
-    const jtMag = Math.min(jtGrip, jtMax);
-    jtVec = scale(vSlip, -jtMag / slipMag);
-  }
-
-  // Exact conservation of linear & angular momentum:
-  // v_after = v + j_n * n + j_t
-  // ω_after = ω + (r_c × j_t) / ((2/3) R^2)
-  const velAfter = add(vel, add(scale(normal, jn), jtVec));
-  const invInertiaPerMass = 1 / (HOLLOW_SPHERE_ALPHA * BALL_RADIUS * BALL_RADIUS);
-  const spinAfter = add(spin, scale(cross(rContact, jtVec), invInertiaPerMass));
-
-  // Isolate the portion of tangential impulse caused specifically by incoming spin (for visual red arrow)
-  const spinSlipMag = len(vSpinSurface);
-  let spinImpulse: Vec3 = { x: 0, y: 0, z: 0 };
-  if (spinSlipMag > 1e-6) {
-    const spGrip = GRIP_IMPULSE_RATIO * (1 + et) * spinSlipMag;
-    const spMag = Math.min(spGrip, mu * jn);
-    spinImpulse = scale(vSpinSurface, -spMag / spinSlipMag);
-  }
-
-  return { velAfter, spinAfter, spinImpulse };
-}
-
-function bounceOnTable(vel: Vec3, spin: Vec3): { vel: Vec3; spin: Vec3 } {
+// Inaba et al. (2017), doi:10.1515/hukin-2017-0004, Fig. 1.
+// Plastic ball regressions use km/h. Extend the planar fit to the magnitude
+// of slip on the table. Bound extrapolation outside normal stroke speeds.
+export function bounceOnTable(vel: Vec3, spin: Vec3) {
+  const approach = Math.abs(vel.y) * 3.6;
+  const slip = Math.hypot(vel.x + BALL_RADIUS * spin.z, vel.z - BALL_RADIUS * spin.x) * 3.6;
+  const restitution = Math.min(.98, Math.max(.70, 1.0002 - .0058 * approach));
+  const friction = .2526 + .0011 * Math.min(110, slip);
   const res = resolveHollowSphereImpact(
-    vel,
-    spin,
-    { x: 0, y: 1, z: 0 },
-    { x: 0, y: 0, z: 0 },
-    TABLE_RESTITUTION,
-    TABLE_FRICTION,
-    TABLE_TANGENTIAL_COR
+    vel, spin, { x: 0, y: 1, z: 0 }, { x: 0, y: 0, z: 0 }, restitution, friction, 0
   );
   return { vel: res.velAfter, spin: res.spinAfter };
 }
 
-function hitReceiverRacket(
+// End a substep on the first boundary, then integrate the remainder with
+// the post-impact velocity. A crossing outside the table is a miss.
+function flightStep(pos: Vec3, vel: Vec3, spin: Vec3, dt: number) {
+  const next = stepAir(pos, vel, spin, dt);
+  const plane = pos.y > BALL_RADIUS && next.pos.y <= BALL_RADIUS;
+  const crossing = pos.z * next.pos.z < 0 || (pos.z !== 0 && next.pos.z === 0);
+  if (!plane && !crossing) return { ...next, elapsed: dt, net: false, plane: false };
+
+  const netFrac = crossing ? pos.z / (pos.z - next.pos.z) : Infinity;
+  const tableFrac = plane ? (pos.y - BALL_RADIUS) / (pos.y - next.pos.y) : Infinity;
+  const elapsed = dt * Math.min(netFrac, tableFrac);
+  const at = stepAir(pos, vel, spin, elapsed);
+  if (netFrac < tableFrac) {
+    at.pos.z = 0;
+    const net = Math.abs(at.pos.x) <= TABLE_HALF_WIDTH + NET_OVERHANG
+      && at.pos.y < NET_HEIGHT + BALL_RADIUS;
+    return { ...at, elapsed, net, plane: false };
+  }
+  at.pos.y = BALL_RADIUS;
+  return { ...at, elapsed, net: false, plane: true };
+}
+
+export function hitReceiverRacket(
   vel: Vec3,
   spin: Vec3,
   config: ReceiverConfig
@@ -214,15 +160,7 @@ function hitReceiverRacket(
     z: -Math.cos(yawRad) * config.forwardSpeed,
   };
 
-  const res = resolveHollowSphereImpact(
-    vel,
-    spin,
-    n,
-    vRacket,
-    rubber.restitution,
-    rubber.friction,
-    rubber.tangentialRestitution
-  );
+  const res = racketImpact(vel, spin, n, vRacket, rubber);
 
   return {
     velAfter: res.velAfter,
@@ -242,6 +180,8 @@ function buildExplanation(
   lang: 'ru' | 'en' = 'ru'
 ): string {
   const rubber = RUBBERS[config.rubber];
+  const lateral = spinDeflection && Math.abs(spinDeflection.x) > .45
+    && Math.abs(spinDeflection.x) > Math.abs(spinDeflection.y);
   if (lang === 'en') {
     const rubberNamesEn: Record<string, string> = {
       inverted: 'Inverted',
@@ -251,7 +191,7 @@ function buildExplanation(
     };
     const rName = rubberNamesEn[config.rubber] ?? rubber.shortName;
     const spinNote =
-      spinDeflection && Math.abs(spinDeflection.y) > 0.45
+      !lateral && spinDeflection && Math.abs(spinDeflection.y) > 0.45
         ? spinDeflection.y < 0
           ? 'Backspin pulled the ball down toward the net.'
           : 'Topspin kicked the ball upward.'
@@ -289,7 +229,7 @@ function buildExplanation(
   }
 
   const spinNote =
-    spinDeflection && Math.abs(spinDeflection.y) > 0.45
+    !lateral && spinDeflection && Math.abs(spinDeflection.y) > 0.45
       ? spinDeflection.y < 0
         ? 'Нижнее вращение потянуло мяч вниз к сетке.'
         : 'Верхнее вращение подбросило мяч вверх.'
@@ -326,8 +266,15 @@ function buildExplanation(
   }
 }
 
-export const SERVE_TOSS_DURATION = 0.32; // crisp toss before fast athletic racket strike
-export const CONTACT_DWELL_DURATION = 0.018; // realistic 18ms rubber-on-ball dwell window (C1-continuous release!)
+export const MAKE_SPIN_TOSS_DURATION = .4;
+
+
+// Height above the release point for the opponent's vertical free flight.
+export function tossRise(t: number): number {
+  return Math.max(0, .5 * GRAVITY * t * (SERVE_TOSS_DURATION - t));
+}
+
+export const CONTACT_DWELL_DURATION = .0015;
 
 function smoothstep01(u: number): number {
   const c = Math.max(0, Math.min(1, u));
@@ -350,20 +297,23 @@ function simulateNoSpinReference(startPos: Vec3, startVel: Vec3, maxDur = 1.6): 
   const pts: Vec3[] = [{ ...startPos }];
   let pos = { ...startPos };
   let vel = { ...startVel };
-  const zeroSpin: Vec3 = { x: 0, y: 0, z: 0 };
+  let zeroSpin: Vec3 = { x: 0, y: 0, z: 0 };
   const dt = 0.004;
   let bouncedFar = false;
   let postFar = 0;
 
   for (let t = 0; t < maxDur; t += dt) {
-    const next = stepAir(pos, vel, zeroSpin, dt);
+    const next = flightStep(pos, vel, zeroSpin, dt);
+    if (next.net) break;
+    zeroSpin = next.spin;
     pos = next.pos;
     vel = next.vel;
 
-    if (pos.y <= BALL_RADIUS && vel.y < 0 && isOnTable(pos.x, pos.z)) {
+    if (next.plane && isOnTable(pos.x, pos.z)) {
       pos.y = BALL_RADIUS;
       const b = bounceOnTable(vel, zeroSpin);
       vel = b.vel;
+      zeroSpin = b.spin;
       if (pos.z < 0) bouncedFar = true;
     }
 
@@ -382,10 +332,11 @@ function simulateNoSpinReference(startPos: Vec3, startVel: Vec3, maxDur = 1.6): 
 export function simulateServeAndReturn(
   serve: ServePreset,
   config: ReceiverConfig,
-  options?: { dt?: number; recordEvery?: number; skipToss?: boolean; lang?: 'ru' | 'en' }
+  options?: { dt?: number; recordEvery?: number; skipToss?: boolean; omitSidespinAtReturn?: boolean; lang?: 'ru' | 'en' }
 ): SimulationResult {
   const dt = options?.dt ?? 0.002;
   const recordEvery = options?.recordEvery ?? 2; // sample every 4 ms
+  const serveDwell = CONTACT_DWELL_DURATION;
   const tossDur = options?.skipToss ? 0 : SERVE_TOSS_DURATION;
 
   let pos: Vec3 = { ...serve.startPos };
@@ -411,14 +362,13 @@ export function simulateServeAndReturn(
 
   // Record realistic vertical toss phase (0 .. tossDur) + smooth rubber-on-ball dwell (tossDur .. tossDur + dwell)
   if (tossDur > 0) {
-    const tossHeight = 0.28;
     const tossEnd = tossDur;
     const tossSteps = 44;
     for (let i = 0; i < tossSteps; i++) {
       const u = i / tossSteps;
       const ts = u * tossEnd;
-      const y = serve.startPos.y + 4 * tossHeight * u * (1 - u);
-      const vy = (4 * tossHeight * (1 - 2 * u)) / tossEnd;
+      const y = serve.startPos.y + tossRise(ts);
+      const vy = GRAVITY * (.5 * tossEnd - ts);
       samples.push({
         t: ts,
         pos: { x: serve.startPos.x, y, z: serve.startPos.z },
@@ -429,10 +379,13 @@ export function simulateServeAndReturn(
       });
     }
 
-    // Smooth dwell window starting right at tossDur (ball flush on red rubber!)
+  }
+  {
+    const tossEnd = tossDur;
+    // Integrate the brief compression phase from the actual falling velocity.
     const dwellSteps = 20;
-    const dwellDt = CONTACT_DWELL_DURATION / dwellSteps;
-    const vIn: Vec3 = { x: 0, y: -0.9, z: 0 };
+    const dwellDt = serveDwell / dwellSteps;
+    const vIn: Vec3 = { x: 0, y: -.5 * GRAVITY * SERVE_TOSS_DURATION, z: 0 };
     const sIn: Vec3 = { x: 0, y: 0, z: 0 };
     let dPos: Vec3 = { ...serve.startPos };
     for (let i = 0; i <= dwellSteps; i++) {
@@ -448,13 +401,14 @@ export function simulateServeAndReturn(
         spinAngle,
         phase: 'serve_dwell',
       });
+      if (i === dwellSteps) break;
       dPos = add(dPos, scale(dVel, dwellDt));
       spinAngle += len(dSpin) * dwellDt;
     }
     pos = { ...dPos };
   }
 
-  let t = tossDur > 0 ? tossDur + CONTACT_DWELL_DURATION : 0;
+  let t = tossDur + serveDwell;
   let step = 0;
   const maxTime = tossDur + 2.4;
   let postBounceTime = 0;
@@ -462,55 +416,43 @@ export function simulateServeAndReturn(
   samples.push({ t, pos: { ...pos }, vel: { ...vel }, spin: { ...spin }, spinAngle, phase });
 
   while (t < maxTime) {
-    const prevPos = pos;
-    const next = stepAir(pos, vel, spin, dt);
+    const before = pos;
+    const bounceTime = events.receiverBounceTime;
+    const receiving = phase === 'serve_after_bounce' && bounceTime !== null;
+    const wait = receiving ? bounceTime + .095 - t : 0;
+    let next = flightStep(pos, vel, spin, wait > 1e-9 ? Math.min(wait, dt) : dt);
+    // Locate the first depth or near-apex crossing inside the step.
+    if (receiving && wait <= 1e-9) {
+      const byDepth = pos.z < serve.contactZ && next.pos.z >= serve.contactZ
+        ? (serve.contactZ - pos.z) / (next.pos.z - pos.z) : 1;
+      const byHeight = vel.y > .25 && next.vel.y <= .25
+        ? (vel.y - .25) / (vel.y - next.vel.y) : 1;
+      const fraction = Math.min(byDepth, byHeight);
+      if (fraction < 1) next = flightStep(pos, vel, spin, fraction * next.elapsed);
+    }
     pos = next.pos;
     vel = next.vel;
     spin = next.spin;
-    spinAngle += len(spin) * dt;
-    t += dt;
+    spinAngle += len(spin) * next.elapsed;
+    t += next.elapsed;
     step++;
 
-    // Check net collision (crossing z = 0)
-    if ((prevPos.z < 0 && pos.z >= 0) || (prevPos.z > 0 && pos.z <= 0)) {
-      const frac = Math.abs(prevPos.z) / (Math.abs(prevPos.z) + Math.abs(pos.z) + 1e-9);
-      const yAtNet = prevPos.y + (pos.y - prevPos.y) * frac;
-      const xAtNet = prevPos.x + (pos.x - prevPos.x) * frac;
-
-      if (
-        Math.abs(xAtNet) <= TABLE_HALF_WIDTH + NET_OVERHANG &&
-        yAtNet < NET_HEIGHT + BALL_RADIUS * 0.85
-      ) {
-        if (phase === 'return_flight') {
-          events.netHitTime = t;
-          outcome = 'net';
-          pos = { x: xAtNet, y: Math.max(BALL_RADIUS, yAtNet), z: prevPos.z > 0 ? 0.015 : -0.015 };
-          vel = { x: vel.x * 0.2, y: -0.4, z: -vel.z * 0.15 };
-          samples.push({ t, pos: { ...pos }, vel: { ...vel }, spin: { ...spin }, spinAngle, phase: 'ended' });
-          // Let it drop briefly so animation looks natural
-          for (let k = 0; k < 45; k++) {
-            const drop = stepAir(pos, vel, spin, dt);
-            pos = drop.pos;
-            vel = drop.vel;
-            spin = drop.spin;
-            spinAngle += len(spin) * dt;
-            t += dt;
-            if (pos.y <= BALL_RADIUS) {
-              pos.y = BALL_RADIUS;
-              vel.y = Math.abs(vel.y) * 0.4;
-            }
-            if (k % recordEvery === 0) {
-              samples.push({ t, pos: { ...pos }, vel: { ...vel }, spin: { ...spin }, spinAngle, phase: 'ended' });
-            }
-          }
-          break;
-        }
-      }
+    if (next.net && phase !== 'return_after_bounce') {
+      events.netHitTime = t;
+      outcome = 'net';
+      pos.z = Math.sign(before.z) * BALL_RADIUS;
+      samples.push({ t, pos, vel, spin, spinAngle, phase: 'ended' });
+      break;
     }
 
-    // Check table bounce (y <= BALL_RADIUS)
-    if (pos.y <= BALL_RADIUS && vel.y < 0 && isOnTable(pos.x, pos.z)) {
-      pos.y = BALL_RADIUS;
+    if (next.plane && !contact && (!isOnTable(pos.x, pos.z)
+      || (phase === 'serve_flight_1' ? pos.z >= 0 : phase !== 'serve_flight_2' || pos.z <= 0))) {
+      landingPos = { ...pos };
+      samples.push({ t, pos, vel, spin, spinAngle, phase: 'ended' });
+      break;
+    }
+
+    if (next.plane && isOnTable(pos.x, pos.z)) {
       const bounced = bounceOnTable(vel, spin);
       vel = bounced.vel;
       spin = bounced.spin;
@@ -541,9 +483,12 @@ export function simulateServeAndReturn(
     if (
       phase === 'serve_after_bounce' &&
       events.receiverBounceTime !== null &&
-      t - events.receiverBounceTime >= 0.095 &&
-      (pos.z >= serve.contactZ || vel.y <= 0.25)
+      t - events.receiverBounceTime >= 0.095 - 1e-9 &&
+      (pos.z >= serve.contactZ - 1e-6 || vel.y <= 0.250001)
     ) {
+      // Counterfactual view: identical flight, remove only vertical-axis
+      // spin at the instant of reception. Recalculate both impulse and flight.
+      if (options?.omitSidespinAtReturn) spin = { ...spin, y: 0 };
       const velBefore = { ...vel };
       const spinBefore = { ...spin };
       const hit = hitReceiverRacket(vel, spin, config);
@@ -601,13 +546,17 @@ export function simulateServeAndReturn(
       }
     }
 
-    if (step % recordEvery === 0) {
+    if (next.plane || pos.z === 0 || step % recordEvery === 0) {
       samples.push({ t, pos: { ...pos }, vel: { ...vel }, spin: { ...spin }, spinAngle, phase });
     }
   }
 
   const totalTime = samples[samples.length - 1]?.t ?? 0;
-  const explanation = buildExplanation(
+  const explanation = !contact && events.netHitTime === null
+    ? (options?.lang === 'en' ? 'Invalid serve. Change the brush speed.' : 'Ошибка подачи. Измените силу вращения.')
+    : events.netHitTime !== null && !contact
+    ? (options?.lang === 'en' ? 'Serve hit the net before the return.' : 'Подача попала в сетку до приёма.')
+    : buildExplanation(
     outcome,
     serve,
     config,
@@ -640,7 +589,7 @@ export function simulateMakeSpin(
 ): SimulationResult {
   const dt = options?.dt ?? 0.002;
   const recordEvery = options?.recordEvery ?? 2;
-  const tossDur = SERVE_TOSS_DURATION;
+  const tossDur = MAKE_SPIN_TOSS_DURATION;
   const rubber = RUBBERS[config.rubber];
 
   const samples: SimSample[] = [];
@@ -656,7 +605,7 @@ export function simulateMakeSpin(
   let spinAngle = 0;
 
   // 1. Vertical toss phase (0 .. tossDur)
-  const tossHeight = 0.28;
+  const tossHeight = GRAVITY * tossDur ** 2 / 8;
   const tossEnd = tossDur;
   const tossSteps = 44;
   for (let i = 0; i < tossSteps; i++) {
@@ -683,18 +632,10 @@ export function simulateMakeSpin(
     y: Math.sin(el) * config.swingSpeed,
     z: -Math.cos(el) * Math.cos(az) * config.swingSpeed,
   };
-  const velBefore: Vec3 = { x: 0, y: -0.9, z: 0 };
+  const velBefore: Vec3 = { x: 0, y: -.5 * GRAVITY * tossDur, z: 0 };
   const spinBefore: Vec3 = { x: 0, y: 0, z: 0 };
 
-  const impact = resolveHollowSphereImpact(
-    velBefore,
-    spinBefore,
-    n,
-    vSwing,
-    rubber.restitution,
-    rubber.friction,
-    rubber.tangentialRestitution
-  );
+  const impact = racketImpact(velBefore, spinBefore, n, vSwing, rubber);
 
   // 2b. Smooth rubber-on-ball dwell window (22 frames of visible brushing & spin-up!)
   const dwellSteps = 22;
@@ -713,7 +654,7 @@ export function simulateMakeSpin(
       spinAngle,
       phase: 'serve_dwell',
     });
-    // Exact C^1-continuous integration so velocity matches velAfter seamlessly at release!
+    if (i === dwellSteps) break;
     pos = add(pos, scale(dVel, dwellDt));
     spinAngle += len(dSpin) * dwellDt;
   }
@@ -744,40 +685,34 @@ export function simulateMakeSpin(
   samples.push({ t, pos: { ...pos }, vel: { ...vel }, spin: { ...spin }, spinAngle, phase });
 
   while (t < maxTime) {
-    const prevPos = pos;
-    const next = stepAir(pos, vel, spin, dt);
+    const before = pos;
+    const next = flightStep(pos, vel, spin, dt);
     pos = next.pos;
     vel = next.vel;
     spin = next.spin;
-    spinAngle += len(spin) * dt;
-    t += dt;
+    spinAngle += len(spin) * next.elapsed;
+    t += next.elapsed;
     step++;
 
-    // Net collision (crossing z = 0)
-    if ((prevPos.z > 0 && pos.z <= 0) || (prevPos.z < 0 && pos.z >= 0)) {
-      const frac = Math.abs(prevPos.z) / (Math.abs(prevPos.z) + Math.abs(pos.z) + 1e-9);
-      const yAtNet = prevPos.y + (pos.y - prevPos.y) * frac;
-      const xAtNet = prevPos.x + (pos.x - prevPos.x) * frac;
-      if (
-        Math.abs(xAtNet) <= TABLE_HALF_WIDTH + NET_OVERHANG &&
-        yAtNet < NET_HEIGHT + BALL_RADIUS * 0.85
-      ) {
-        events.netHitTime = t;
-        outcome = 'net';
-        pos = { x: xAtNet, y: Math.max(BALL_RADIUS, yAtNet), z: 0.015 };
-        vel = { x: vel.x * 0.2, y: -0.4, z: -vel.z * 0.15 };
-        samples.push({ t, pos: { ...pos }, vel: { ...vel }, spin: { ...spin }, spinAngle, phase: 'ended' });
-        break;
-      }
+    if (next.net && phase !== 'return_after_bounce') {
+      events.netHitTime = t;
+      outcome = 'net';
+      pos.z = Math.sign(before.z) * BALL_RADIUS;
+      samples.push({ t, pos, vel, spin, spinAngle, phase: 'ended' });
+      break;
     }
 
-    // Table bounce
-    if (pos.y <= BALL_RADIUS && vel.y < 0 && isOnTable(pos.x, pos.z)) {
-      pos.y = BALL_RADIUS;
+    if (next.plane && isOnTable(pos.x, pos.z)) {
       const bounced = bounceOnTable(vel, spin);
       vel = bounced.vel;
       spin = bounced.spin;
 
+      if (phase === 'return_flight' && (pos.z > 0) !== (events.serverBounceTime === null)) {
+        outcome = 'short';
+        landingPos = { ...pos };
+        samples.push({ t, pos, vel, spin, spinAngle, phase: 'ended' });
+        break;
+      }
       if (pos.z > 0 && events.serverBounceTime === null) {
         // First bounce on our own side (valid serve bounce 1!)
         events.serverBounceTime = t;
@@ -819,7 +754,7 @@ export function simulateMakeSpin(
       }
     }
 
-    if (step % recordEvery === 0) {
+    if (next.plane || pos.z === 0 || step % recordEvery === 0) {
       samples.push({ t, pos: { ...pos }, vel: { ...vel }, spin: { ...spin }, spinAngle, phase });
     }
   }
@@ -843,6 +778,7 @@ export function simulateMakeSpin(
           : 'боковое левое'
     );
   }
+  if (Math.abs(contact.spinAfter.z) > 70) spinParts.push(isEn ? 'corkscrew' : 'винтовое');
   const spinText =
     spinParts.length > 0
       ? isEn
@@ -852,17 +788,10 @@ export function simulateMakeSpin(
         ? `Nearly flat ball (${totalRps} rps).`
         : `Почти плоский мяч (${totalRps} об/с).`;
 
-  const bounceNote =
-    outcome === 'in' && events.serverBounceTime === null
-      ? isEn
-        ? ' (Note: ball cleared the net directly without bouncing on your side first — lower the pitch slightly for a legal serve.)'
-        : ' (Обратите внимание: мяч перелетел сетку сразу, без первого отскока на вашей половине — для подачи опустите угол чуть ниже.)'
-      : '';
-
   let explanation = '';
   if (isEn) {
     if (outcome === 'in') {
-      explanation = `Serve in! ${spinText}${bounceNote}`;
+      explanation = `Serve in! ${spinText}`;
     } else if (outcome === 'net') {
       explanation = `Ball hit the net. ${spinText} Open the blade slightly or add swing speed.`;
     } else if (outcome === 'long') {
@@ -876,7 +805,7 @@ export function simulateMakeSpin(
     }
   } else {
     if (outcome === 'in') {
-      explanation = `Подача в стол! ${spinText}${bounceNote}`;
+      explanation = `Подача в стол! ${spinText}`;
     } else if (outcome === 'net') {
       explanation = `Мяч попал в сетку. ${spinText} Чуть откройте ракетку или добавьте силу маха.`;
     } else if (outcome === 'long') {
@@ -888,6 +817,10 @@ export function simulateMakeSpin(
     } else {
       explanation = `Мяч не долетел до сетки. ${spinText} Увеличьте силу удара или откройте угол.`;
     }
+  }
+
+  if (outcome === 'short' && landingPos && landingPos.z < 0 && events.serverBounceTime === null) {
+    explanation = isEn ? 'Serve missed the first bounce on your half.' : 'Мяч не отскочил на вашей половине перед сеткой.';
   }
 
   return {

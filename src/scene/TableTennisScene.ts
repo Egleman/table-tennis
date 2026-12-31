@@ -13,7 +13,6 @@ import {
   CONTACT_DWELL_DURATION,
   getRacketNormal,
   sampleAtTime,
-  SERVE_TOSS_DURATION,
 } from '../physics/simulation';
 import type {
   FanTrajectory,
@@ -24,6 +23,7 @@ import type {
   Vec3,
 } from '../physics/types';
 import { computeMakeSpinArmPose, computeServerArmPose, type ServerArmPose } from './opponentPose';
+import { ServerCharacter } from './ServerCharacter';
 import type { RacketDragCallback } from './Canvas3DRenderer';
 
 export type CameraPreset = 'receiver' | 'opponent' | 'side' | 'top' | 'contact';
@@ -78,6 +78,7 @@ export class TableTennisScene {
   private spinDeflectionArrow: THREE.ArrowHelper;
   private serverRacketGroup: THREE.Group;
   private serverArmRig: ServerArmRig;
+  private serverCharacter: ServerCharacter;
 
   private trajectoriesGroup: THREE.Group;
   private fanGroup: THREE.Group;
@@ -89,6 +90,7 @@ export class TableTennisScene {
   private currentSim: SimulationResult | null = null;
   private currentBallQuat = new THREE.Quaternion();
   private lastSampleTime = 0;
+  private lastSwingArc?: Vec3[];
 
   // Direct mouse drag on receiver racket
   private raycaster = new THREE.Raycaster();
@@ -175,6 +177,14 @@ export class TableTennisScene {
     // Sleek 3D Opponent Forearm + Hand + Swing Arc (spin-bench style)
     this.serverArmRig = this.createServerArmRig();
     this.scene.add(this.serverArmRig.group);
+
+    // Full-body rigged 3D humanoid opponent (Xbot.glb with dark wireframe grid & 2-bone IK)
+    this.serverCharacter = new ServerCharacter(() => {
+      if (this.currentServe && !this.currentMakeSpin) {
+        this.updateServerArmRig(this.currentServe, this.lastSampleTime);
+      }
+    });
+    this.scene.add(this.serverCharacter.group);
 
     // Rackets & Receiver badge + receiver swing arc
     this.serverRacketGroup = this.createRacketMesh('solid');
@@ -440,6 +450,9 @@ export class TableTennisScene {
 
   private applyServerArmPose(pose: ServerArmPose, isSelfServe: boolean): void {
     const rig = this.serverArmRig;
+    if (!isSelfServe && this.currentServe && this.serverCharacter.ready) {
+      pose = this.serverCharacter.update(this.currentServe, pose, this.lastSampleTime);
+    }
 
     // Orient red racket so its local +Z points along racketNormal and handle aligns with handleDir
     const normalVec = new THREE.Vector3(pose.racketNormal.x, pose.racketNormal.y, pose.racketNormal.z).normalize();
@@ -481,10 +494,28 @@ export class TableTennisScene {
     this.orientLimb(rig.forearmSleeve, midArm, pose.forearmEnd);
     rig.sleeveMat.color.set(isSelfServe ? '#2563eb' : '#dc2626');
 
+    // Use full-body rigged 3D mannequin for opponent serves once loaded; keep clean forearm for Make-Spin close-up
+    const useCharacter = !isSelfServe && this.serverCharacter.ready && this.currentServe !== null;
+    rig.palm.visible = !useCharacter;
+    rig.thumb.visible = !useCharacter;
+    rig.fingers.visible = !useCharacter;
+    rig.wrist.visible = !useCharacter;
+    rig.forearmSkin.visible = !useCharacter;
+    rig.forearmSleeve.visible = !useCharacter;
+
+    if (useCharacter && this.currentServe) {
+      this.serverCharacter.setVisible(this.visualOptions.showServerRacket);
+    } else {
+      this.serverCharacter.setVisible(false);
+    }
+
     // White continuous swing arc
-    const arcPts = pose.fullSwingArc.map((p) => new THREE.Vector3(p.x, p.y, p.z));
-    rig.swingArcLine.geometry.dispose();
-    rig.swingArcLine.geometry = new THREE.BufferGeometry().setFromPoints(arcPts);
+    if (pose.fullSwingArc !== this.lastSwingArc) {
+      this.lastSwingArc = pose.fullSwingArc;
+      const arcPts = pose.fullSwingArc.map((p) => new THREE.Vector3(p.x, p.y, p.z));
+      rig.swingArcLine.geometry.dispose();
+      rig.swingArcLine.geometry = new THREE.BufferGeometry().setFromPoints(arcPts);
+    }
 
     // Yellow brush direction arrow at contact point
     rig.brushArrow.position.set(pose.contactPoint.x, pose.contactPoint.y, pose.contactPoint.z);
@@ -496,9 +527,9 @@ export class TableTennisScene {
     rig.badgeSelf.visible = false;
     if (!isSelfServe) {
       rig.badgeOpponent.position.set(
-        pose.contactPoint.x,
-        pose.contactPoint.y + 0.34,
-        pose.contactPoint.z - 0.12
+        pose.contactPoint.x + (useCharacter ? 0.14 : 0),
+        useCharacter ? 1.06 : pose.contactPoint.y + 0.34,
+        useCharacter ? -1.84 : pose.contactPoint.z - 0.12
       );
     }
   }
@@ -737,7 +768,7 @@ export class TableTennisScene {
   private createRacketMesh(style: 'solid' | 'holo'): THREE.Group {
     const group = new THREE.Group();
 
-    const bladeGeo = new THREE.CylinderGeometry(0.078, 0.078, 0.012, 32);
+    const bladeGeo = new THREE.CylinderGeometry(0.078, 0.078, 0.011, 32);
     bladeGeo.scale(0.95, 1.0, 1.06);
     bladeGeo.rotateX(Math.PI / 2);
 
@@ -747,7 +778,11 @@ export class TableTennisScene {
         roughness: 0.35,
         metalness: 0.05,
       });
-      const blade = new THREE.Mesh(bladeGeo, redMat);
+      // The cylinder's top cap becomes +Z after rotateX. Only that rubber
+      // faces the ball at impact. Keep the plywood edge visible edge-on.
+      const blackMat = new THREE.MeshStandardMaterial({ color: '#22242b', roughness: .48 });
+      const edgeMat = new THREE.MeshStandardMaterial({ color: '#e9bd89', roughness: .7 });
+      const blade = new THREE.Mesh(bladeGeo, [edgeMat, redMat, blackMat]);
       blade.castShadow = true;
       group.add(blade);
 
@@ -824,6 +859,7 @@ export class TableTennisScene {
     this.spinDeflectionArrow.visible = this.visualOptions.showSpinVectors;
     this.serverRacketGroup.visible = this.visualOptions.showServerRacket;
     this.serverArmRig.group.visible = this.visualOptions.showServerRacket;
+    this.serverCharacter.setVisible(this.visualOptions.showServerRacket && this.currentMakeSpin === null);
     this.serverArmRig.brushArrow.visible = this.visualOptions.showSpinVectors;
     this.receiverRacketGroup.visible = this.visualOptions.showRacketOutline;
     this.receiverSwingLine.visible = this.visualOptions.showRacketOutline;
@@ -861,6 +897,7 @@ export class TableTennisScene {
 
     this.serverRacketGroup.visible = this.visualOptions.showServerRacket;
     this.serverArmRig.group.visible = this.visualOptions.showServerRacket;
+    this.serverCharacter.setVisible(this.visualOptions.showServerRacket && this.currentMakeSpin === null);
 
     if (sim.contact) {
       const cPos = sim.contact.pos;
@@ -952,10 +989,12 @@ export class TableTennisScene {
 
     this.serverRacketGroup.visible = true;
     this.serverArmRig.group.visible = true;
+    this.serverCharacter.setVisible(false);
   }
 
   public setTime(t: number): void {
     if (!this.currentSim) return;
+    this.lastSampleTime = t;
     const sample = sampleAtTime(this.currentSim, t);
 
     // Animate serving arm (either YOUR arm in Make-the-Spin mode, or opponent's arm in Receive mode)
@@ -1004,10 +1043,10 @@ export class TableTennisScene {
     }
 
     this.ballGroup.position.set(sample.pos.x, sample.pos.y, sample.pos.z);
-    this.ballMesh.scale.set(1, 1, 1);
+    this.ballMesh.scale.setScalar(this.currentMakeSpin ? 1 : 1 / 1.45);
 
     // Non-penetration guard: keep rigid plastic ball flush on the front face of the red rubber (zero gap, zero clipping)
-    if (this.serverRacketGroup.visible && Math.abs(t - SERVE_TOSS_DURATION) < 0.08) {
+    if (this.currentMakeSpin && this.serverRacketGroup.visible && Math.abs(t - this.currentSim.events.serveHitTime) < 0.08) {
       const rPos = this.serverRacketGroup.position;
       const rNormal = new THREE.Vector3(0, 0, 1).applyQuaternion(this.serverRacketGroup.quaternion).normalize();
       const rel = new THREE.Vector3().subVectors(this.ballGroup.position, rPos);
@@ -1218,8 +1257,8 @@ export class TableTennisScene {
         break;
       case 'opponent': {
         const s = this.currentServe?.startPos ?? { x: -0.2, y: 0.34, z: -1.34 };
-        this.camera.position.set(s.x + 0.58, s.y + 0.32, s.z + 0.85);
-        this.controls.target.set(s.x, s.y, s.z);
+        this.camera.position.set(s.x + 0.72, s.y + 0.42, s.z + 1.25);
+        this.controls.target.set(s.x + 0.08, s.y + 0.06, s.z - 0.28);
         break;
       }
       case 'side':
@@ -1276,6 +1315,7 @@ export class TableTennisScene {
     window.removeEventListener('pointerup', this.onPointerUp);
     window.removeEventListener('pointercancel', this.onPointerUp);
     this.controls.dispose();
+    this.serverCharacter.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);

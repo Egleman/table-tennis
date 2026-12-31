@@ -1,3 +1,5 @@
+import { ServerCharacter } from './ServerCharacter';
+import { drawPlayer } from './canvasPlayer';
 import {
   BALL_RADIUS,
   NET_HEIGHT,
@@ -14,7 +16,7 @@ import type {
   SimulationResult,
   Vec3,
 } from '../physics/types';
-import { computeMakeSpinArmPose, computeServerArmPose } from './opponentPose';
+import { computeMakeSpinArmPose, computeServerArmPose, type ServerArmPose } from './opponentPose';
 import type { CameraPreset, SceneVisualOptions } from './TableTennisScene';
 
 interface Projected {
@@ -34,6 +36,7 @@ export interface RacketDragCallback {
  * Includes animated 3D opponent, 3D labels, and direct mouse drag on the receiver's racket.
  */
 export class Canvas3DRenderer {
+  private readonly character = new ServerCharacter();
   private container: HTMLElement;
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
@@ -337,7 +340,10 @@ export class Canvas3DRenderer {
     // 2. Animated Serving Arm on FAR side (opponent in receive mode)
     let servingBadgeProj: Projected | null = null;
     if (!this.makeSpin && this.visualOptions.showServerRacket && this.serve) {
-      servingBadgeProj = this.drawServingArm(ctx, proj, computeServerArmPose(this.serve, this.currentTime), false);
+      const target = computeServerArmPose(this.serve, this.currentTime);
+      const pose = this.character.update(this.serve, target, this.currentTime);
+      if (this.character.ready) drawPlayer(ctx, proj, this.character);
+      servingBadgeProj = this.drawServingArm(ctx, proj, pose, false, basis.camPos);
     }
 
     // 3. Table
@@ -370,7 +376,7 @@ export class Canvas3DRenderer {
           this.currentTime,
           this.makeSpin.presetId
         ),
-        true
+        true, basis.camPos
       );
     }
 
@@ -576,8 +582,9 @@ export class Canvas3DRenderer {
   private drawServingArm(
     ctx: CanvasRenderingContext2D,
     proj: (p: Vec3) => Projected,
-    pose: ReturnType<typeof computeServerArmPose>,
-    isSelfServe: boolean
+    pose: ServerArmPose,
+    isSelfServe: boolean,
+    camera: Vec3
   ): Projected {
     // Full smooth white swing arc (just like spin-bench!)
     if (pose.fullSwingArc.length >= 2) {
@@ -612,30 +619,42 @@ export class Canvas3DRenderer {
       );
     }
 
-    // Sleek forearm (blue sleeve for YOU, red sleeve for opponent)
-    const midArm: Vec3 = {
-      x: pose.wristPos.x + (pose.forearmEnd.x - pose.wristPos.x) * 0.42,
-      y: pose.wristPos.y + (pose.forearmEnd.y - pose.wristPos.y) * 0.42,
-      z: pose.wristPos.z + (pose.forearmEnd.z - pose.wristPos.z) * 0.42,
-    };
-    this.drawLimb(ctx, proj, pose.forearmEnd, midArm, isSelfServe ? '#2563eb' : '#dc2626', 0.042);
-    this.drawLimb(ctx, proj, midArm, pose.wristPos, '#e5b290', 0.032);
-    this.drawLimb(ctx, proj, pose.wristPos, pose.handPos, '#e5b290', 0.036);
+    if (isSelfServe || !this.character.ready) {
+      // Sleek forearm (blue sleeve for YOU, red sleeve for opponent)
+      const midArm: Vec3 = {
+        x: pose.wristPos.x + (pose.forearmEnd.x - pose.wristPos.x) * 0.42,
+        y: pose.wristPos.y + (pose.forearmEnd.y - pose.wristPos.y) * 0.42,
+        z: pose.wristPos.z + (pose.forearmEnd.z - pose.wristPos.z) * 0.42,
+      };
+      this.drawLimb(ctx, proj, pose.forearmEnd, midArm, isSelfServe ? '#2563eb' : '#dc2626', 0.042);
+      this.drawLimb(ctx, proj, midArm, pose.wristPos, '#e5b290', 0.032);
+      this.drawLimb(ctx, proj, pose.wristPos, pose.handPos, '#e5b290', 0.036);
+    }
 
-    // Red racket gliding smoothly through the ball
+    const { racketCenter: center, racketNormal: n } = pose;
+    const front = (camera.x-center.x)*n.x + (camera.y-center.y)*n.y + (camera.z-center.z)*n.z >= 0;
     this.drawPaddle(
       ctx,
       proj,
       pose.racketCenter,
       pose.racketNormal,
-      'rgba(220, 38, 38, 0.92)',
-      '#fecaca',
-      isSelfServe ? 1 : -1
+      front ? '#dc2626' : '#22242b',
+      '#e9bd89',
+      isSelfServe ? 1 : -1,
+      pose.handleDir
     );
 
+    if (!isSelfServe && this.character.ready) {
+      // Fingers wrap over the shaft. Keep the blade face clear.
+      for (const finger of ['Middle', 'Ring', 'Pinky']) {
+        const a = this.character.point('RightHand' + finger + '1');
+        const b = this.character.point('RightHand' + finger + '3');
+        this.drawLimb(ctx, proj, a, b, '#5664bb', .009);
+      }
+    }
     return proj({
       x: pose.contactPoint.x,
-      y: pose.contactPoint.y + 0.30,
+      y: !isSelfServe && this.character.ready ? 1.06 : pose.contactPoint.y + 0.30,
       z: pose.contactPoint.z + (isSelfServe ? 0.08 : -0.08),
     });
   }
@@ -849,7 +868,8 @@ export class Canvas3DRenderer {
     normal: Vec3,
     fill: string,
     stroke: string,
-    handleSide: 1 | -1 = 1
+    handleSide: 1 | -1 = 1,
+    handle?: Vec3
   ): Projected {
     const upRef: Vec3 = { x: 0, y: 1, z: 0 };
     const rx = upRef.y * normal.z - upRef.z * normal.y;
@@ -886,8 +906,8 @@ export class Canvas3DRenderer {
     this.drawPoly(ctx, pts, fill, stroke, 2.4);
 
     // Sideways shakehand handle (angled mostly horizontally to the side so it never hits the table)
-    const dirX = handleSide * 0.92;
-    const dirY = -0.38;
+    const dirX = handle ? handle.x * right.x + handle.z * right.z : handleSide * .92;
+    const dirY = handle ? handle.x * up.x + handle.y * up.y + handle.z * up.z : -.38;
     const perpX = -dirY;
     const perpY = dirX;
     const hCorners = [
@@ -988,7 +1008,7 @@ export class Canvas3DRenderer {
     const p = proj(sample.pos);
     if (!p.visible) return;
 
-    const r = Math.max(5.5, BALL_RADIUS * 1.55 * p.scale);
+    const r = Math.max(5.5, BALL_RADIUS * (this.makeSpin ? 1.55 : 1) * p.scale);
 
     // Shadow on table
     if (
@@ -1117,6 +1137,7 @@ export class Canvas3DRenderer {
   }
 
   public dispose(): void {
+    this.character.dispose();
     cancelAnimationFrame(this.rafId);
     this.resizeObserver.disconnect();
     this.canvas.removeEventListener('pointerdown', this.onPointerDown);

@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <base href="/">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Проверка подач Xbot</title>
+  <style>
+    body { background:#080d19; color:#d5e0f6; font:15px system-ui; margin:3vw auto; width:min(94vw,1220px) }
+    h1 { font-size:22px }
+    header,nav { display:flex; flex-wrap:wrap; gap:10px; align-items:center }
+    select,button { background:#15233d; color:inherit; border:1px solid #354466; border-radius:6px; padding:8px; cursor:pointer }
+    button:hover { border-color:#38bdf8 }
+    canvas { width:100%; display:block; margin:16px 0; background:#0f172a }
+    input[type=range] { width:100%; accent-color:#f59e0b }
+    output { color:#7dd3fc; font-variant-numeric:tabular-nums }
+  </style>
+</head>
+<body>
+<h1>Проверка подач Xbot</h1>
+<header>
+  <select id="serve" aria-label="Подача"></select>
+  <button id="play">Воспроизвести</button>
+  <select id="speed" aria-label="Скорость">
+    <option value="1">1×</option><option value=".5">½×</option>
+    <option value=".25" selected>¼×</option><option value=".1">⅒×</option>
+  </select>
+  <label><input id="bones" type="checkbox"> Суставы и траектории</label>
+  <output id="time"></output>
+</header>
+<canvas width="1440" height="630"></canvas>
+<input id="seek" aria-label="Время, мс" type="range" min="0" value="0">
+<nav></nav>
+<p><output id="report">Загружаю скелет…</output></p>
+<script type="module">
+import { Vector3 } from 'three';
+import { ServerCharacter } from '/src/scene/ServerCharacter.ts';
+import { WINDUP, FOLLOW_THROUGH } from '/src/scene/serveMotion.ts';
+import { drawPlayer } from '/src/scene/canvasPlayer.ts';
+import { computeServerArmPose } from '/src/scene/opponentPose.ts';
+import { TABLE_HALF_LENGTH, SERVE_PRESETS } from '/src/physics/serves.ts';
+import { tossRise, SERVE_TOSS_DURATION as hit } from '/src/physics/simulation.ts';
+
+const $ = selector => document.querySelector(selector);
+const ctx = $('canvas').getContext('2d');
+const select = $('#serve'), slider = $('#seek');
+for (const s of SERVE_PRESETS) select.add(new Option(s.name, s.id));
+const requested = new URLSearchParams(location.search).get('serve');
+select.value = SERVE_PRESETS.some(s => s.id === requested) ? requested : 'reverse_pendulum';
+slider.max = (hit + .7) * 1000;
+slider.value = 0;
+const rig = new ServerCharacter(render);
+const joint = name => rig.point(name);
+const ms = hit * 1000;
+const play = $('#play');
+let animation, last, position;
+function pause() {
+  cancelAnimationFrame(animation);
+  animation = null;
+  play.textContent = 'Воспроизвести';
+}
+function tick(now) {
+  position += (now - last) * $('#speed').value;
+  last = now;
+  slider.value = position;
+  render();
+  if (position >= Number(slider.max)) pause();
+  else animation = requestAnimationFrame(tick);
+}
+play.onclick = () => {
+  if (animation) return pause();
+  position = slider.value === slider.max ? 0 : Number(slider.value);
+  last = performance.now();
+  play.textContent = 'Пауза';
+  animation = requestAnimationFrame(tick);
+};
+const tracesByServe = new Map();
+for (const [t, title] of [[0,'Стойка'],[ms/2,'Подброс'],[ms-WINDUP*1000,'Замах'],[ms-20,'−20 мс'],
+  [ms,'Контакт'],[ms+20,'+20 мс'],[ms+FOLLOW_THROUGH*1000,'Завершение'],[ms+660,'Возврат']]) {
+  const button = document.createElement('button');
+  button.textContent = title;
+  button.onclick = () => { pause(); slider.value = t; render(); };
+  $('nav').append(button);
+}
+select.onchange = $('#bones').onchange = render;
+slider.oninput = () => { pause(); render(); };
+function render() {
+  if (!rig.ready) return;
+  const serve = SERVE_PRESETS.find(s => s.id === select.value);
+  const t = slider.value / 1000;
+  const traces = tracesByServe.get(serve) ?? [[],[],[]];
+  const debug = $('#bones').checked;
+  if (debug && !tracesByServe.has(serve)) {
+    tracesByServe.set(serve,traces);
+    for (let i=0; i<=48; i++) {
+      const sample = hit - WINDUP + (WINDUP + FOLLOW_THROUGH) * i/48;
+      const frame = rig.update(serve, computeServerArmPose(serve,sample), sample);
+      traces[0].push(frame.forearmEnd);
+      traces[1].push(frame.wristPos);
+      traces[2].push(frame.racketCenter);
+    }
+  }
+  const target = computeServerArmPose(serve,t);
+  const p = rig.update(serve,target,t);
+  const grip = rig.gripPoint();
+  const upper = joint('RightForeArm').sub(joint('RightArm'));
+  const fore = joint('RightHand').sub(joint('RightForeArm'));
+  const line = joint('LeftArm').sub(joint('RightArm'));
+  const pelvis = joint('LeftUpLeg').sub(joint('RightUpLeg'));
+  const deg = radians => Math.round(radians*180/Math.PI) + '°';
+  $('#time').textContent = slider.value + ' мс';
+  $('#report').textContent = 'Разворот плеч ' + deg(Math.atan2(line.z,line.x)) +
+    '  ·  Разворот таза ' + deg(Math.atan2(pelvis.z,pelvis.x)) +
+    '  ·  Сгибание локтя ' + deg(upper.angleTo(fore)) +
+    '  ·  Угол кисти ' + deg(p.foreQ.angleTo(p.handQ)) +
+    '  ·  Наклон лопасти к столу ' + deg(Math.acos(Math.abs(p.racketNormal.y))) +
+    '  ·  Ошибка хвата ' + (grip.distanceTo(p.handPos)*1000).toFixed(2) + ' мм';
+  const ball = new Vector3().copy(serve.startPos);
+  ball.y += tossRise(t);
+  ctx.clearRect(0,0,1440,630);
+  const origin = new Vector3(serve.startPos.x+.2,.09,-1.62);
+  for (const [i,title] of ['От принимающего','Сбоку','Сверху'].entries()) {
+    ctx.save();
+    ctx.beginPath(); ctx.rect(i*480,0,480,630); ctx.clip();
+    ctx.font = '18px system-ui'; ctx.fillStyle = '#cbd5e1';
+    ctx.fillText(title,i*480+20,30);
+    function project(point) {
+      const {x,y,z} = new Vector3().copy(point).sub(origin);
+      const [u,v,d] = [[x,y,z],[z,y,-x],[x,-z,y]][i];
+      return {x:i*480+240+u*317, y:332-v*317, depth:4-d, visible:true};
+    }
+    function path(points,color,width=2,fill=false) {
+      ctx.beginPath();
+      for (const point of points) {
+        const {x,y} = project(point);
+        ctx.lineTo(x,y);
+      }
+      ctx.strokeStyle = ctx.fillStyle = color;
+      ctx.lineWidth = width;
+      if (fill) ctx.fill(); else ctx.stroke();
+    }
+    if (i === 2) {
+      const edge = new Vector3(origin.x, 0, -TABLE_HALF_LENGTH);
+      path([edge.clone().setX(origin.x-.8),edge.clone().setX(origin.x+.8)],'#8296b9');
+      ctx.fillStyle = '#b2c3dd';
+      ctx.font = '14px system-ui';
+      ctx.fillText('Край стола',i*480+20,project(edge).y-10);
+    }
+    drawPlayer(ctx,project,rig);
+    path([p.racketCenter,p.racketCenter.clone().addScaledVector(p.handleDir,.165)],'#b37047',7);
+    const across = p.handleDir.clone().cross(p.racketNormal);
+    const visibleFace = [p.racketNormal.z, -p.racketNormal.x, p.racketNormal.y][i];
+    path(Array.from({length:48},(_,j) => p.racketCenter.clone()
+      .addScaledVector(across,.076*Math.sin(j*Math.PI/24))
+      .addScaledVector(p.handleDir,.082*Math.cos(j*Math.PI/24))), visibleFace > 0 ? '#e63749' : '#353843',1,true);
+    if (t <= hit) {
+      const {x,y} = project(ball);
+      ctx.beginPath(); ctx.arc(x,y,6.34,0,2*Math.PI); ctx.fillStyle='#fff'; ctx.fill();
+    }
+    if (debug) {
+      path([joint('LeftArm'),joint('RightArm')],'#f472b6',4);
+      path([joint('LeftUpLeg'),joint('RightUpLeg')],'#38bdf8',4);
+      traces.forEach((trace,j)=>path(trace,['#f59e0b','#44dbbc','#f9a8d4'][j]));
+      for (const side of ['Left','Right']) {
+        const nodes = ['Hand','ForeArm','Arm','Spine2','Hips','UpLeg','Leg','Foot']
+          .map(n => joint(['Spine2','Hips'].includes(n) ? n : side+n));
+        path(nodes,'#cbd5e1');
+        for (const node of nodes) {
+          const {x,y} = project(node);
+          ctx.fillStyle='#f59e0b'; ctx.fillRect(x-3,y-3,6,6);
+        }
+      }
+      path([p.racketCenter,p.racketCenter.clone().addScaledVector(p.racketNormal,.18)],'#67e8f9');
+      path([p.racketCenter,p.racketCenter.clone().addScaledVector(p.brushDir,.18)],'#fde047');
+    }
+    ctx.restore();
+  }
+}
+</script>
+</body>
+</html>

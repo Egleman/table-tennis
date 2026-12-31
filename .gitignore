@@ -14,3 +14,7 @@ dist-ssr
 server/.env
 !.env.example
 !server/.env.example
+
+# Local pose-editor raw snapshots & TS build cache
+serve-edits/
+tsconfig.app.tsbuildinfo

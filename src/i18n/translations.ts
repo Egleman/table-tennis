@@ -26,7 +26,7 @@ export const EN_SERVES: Record<string, LocalizedServeText> = {
     description: 'Heavy underspin pulls the ball down into the net upon hitting your rubber.',
     howToRead: 'Opponent slices under the ball; the ball floats low and slows down after bouncing.',
     returnTip: 'Open the racket face (+25°..+38°) and push forward/down, or loop upward.',
-    brushHint: 'Open blade (+42°) and brush cleanly underneath the ball.',
+    brushHint: 'Open the blade and brush cleanly underneath the ball.',
   },
   topspin: {
     name: 'Topspin',
@@ -35,7 +35,7 @@ export const EN_SERVES: Record<string, LocalizedServeText> = {
     description: 'Forward rotation kicks the ball upward and long off your racket.',
     howToRead: 'Opponent brushes upward behind the ball; it dips sharply and accelerates after the bounce.',
     returnTip: 'Close the racket face (-10°..-22°) and block or counter-drive forward.',
-    brushHint: 'Close blade (-22°) and brush upward over the back of the ball.',
+    brushHint: 'Close the blade and brush upward over the back of the ball.',
   },
   nospin: {
     name: 'No-Spin (Flat)',
@@ -104,10 +104,10 @@ export const EN_SERVES: Record<string, LocalizedServeText> = {
     name: 'Corkscrew Spin',
     shortName: 'Corkscrew',
     spinTag: 'Axis Spin',
-    description: 'Spin axis points forward along flight — bounces unpredictably sideways on contact.',
-    howToRead: 'Racket twists around the ball with a rolling forearm motion.',
+    description: 'A corkscrew component adds a sideways kick on the bounce to this side-backspin serve.',
+    howToRead: 'The server opens the blade under the ball and scoops forward, sideways and up.',
     returnTip: 'Meet the ball firmly with a compact stroke and slight lateral adjustment.',
-    brushHint: 'Rolling brush around the side-top of the ball.',
+    brushHint: 'Brush under the ball with the inner face of the racket.',
   },
 };
 
@@ -119,8 +119,8 @@ export const RU_SPIN_TAGS: Record<string, { shortName: string; spinTag: string }
   reverse_pendulum: { shortName: 'Обр. маятник', spinTag: 'Бок. правое' },
   side_back: { shortName: 'Нижне-боковая', spinTag: 'Низ + Бок' },
   side_top: { shortName: 'Верхне-боковая', spinTag: 'Верх + Бок' },
-  tomahawk: { shortName: 'Томагавк', spinTag: 'Сильн. бок' },
-  shovel: { shortName: '«Лопата»', spinTag: 'Крюк' },
+  tomahawk: { shortName: 'Топорик', spinTag: 'Сильн. бок' },
+  shovel: { shortName: '«Веер»', spinTag: 'Веер' },
   corkscrew: { shortName: 'Винтовая', spinTag: 'Винт' },
 };
 

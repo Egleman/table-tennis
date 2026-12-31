@@ -1,4 +1,4 @@
-import type { AppMode, MakeSpinConfig, ReceiverConfig, RubberType } from '../physics/types';
+import type { AppMode, MakeSpinConfig, ReceiverConfig, RubberType, SpinLevel } from '../physics/types';
 import type { Lang, SkillLevel } from '../i18n/translations';
 
 export interface UrlStateSnapshot {
@@ -6,6 +6,7 @@ export interface UrlStateSnapshot {
   mode?: AppMode;
   level?: SkillLevel;
   serve?: string;
+  spinLevel?: SpinLevel;
   pitch?: number;
   yaw?: number;
   speed?: number;
@@ -49,6 +50,9 @@ export function readStateFromUrl(): UrlStateSnapshot {
   const serve = params.get('serve');
   if (serve) out.serve = serve;
 
+  const spin = params.get('spin');
+  if (spin === 'soft' || spin === 'normal' || spin === 'strong') out.spinLevel = spin;
+
   const pitch = parseNum(params.get('pitch'), -50, 55);
   if (pitch !== undefined) out.pitch = pitch;
   const yaw = parseNum(params.get('yaw'), -45, 45);
@@ -76,6 +80,7 @@ export function buildShareUrl(opts: {
   mode: AppMode;
   level: SkillLevel;
   serveId: string;
+  spinLevel?: SpinLevel;
   makeSpinId: string;
   receiver: ReceiverConfig;
   makeSpin: MakeSpinConfig;
@@ -98,6 +103,7 @@ export function buildShareUrl(opts: {
     p.set('arm', opts.makeSpin.armSide ?? 'right');
   } else {
     p.set('serve', opts.serveId);
+    if (opts.spinLevel && opts.spinLevel !== 'normal') p.set('spin', opts.spinLevel);
     p.set('pitch', String(Math.round(opts.receiver.pitchDeg)));
     p.set('yaw', String(Math.round(opts.receiver.yawDeg)));
     p.set('speed', opts.receiver.forwardSpeed.toFixed(1));
